@@ -24,6 +24,8 @@ DSF 主要包含以下两个基础组件：
   - 跨平台适配：用户态库通过OS抽象层适配不同操作系统与驱动接口，统一的编译脚本支持在多个平台下的一致构建。
 ## 2.代码目录
 dsf源码在haloosspace/vbs/dsf目录下，目录结构如下图所示：
+```Plain
+dsf
 ├── clang-format-increment.sh       # 增量代码格式化
 ├── CMakeLists.txt                  # dsf仓库cmake编译脚本
 ├── include
@@ -53,3 +55,4 @@ dsf源码在haloosspace/vbs/dsf目录下，目录结构如下图所示：
     │   └── utility                 # 共享内存消息链表维护头文件
     ├── shmmq                       # 共享内存消息队列实现
     └── unimem                      # 驱动的用户态封装实现
+```
