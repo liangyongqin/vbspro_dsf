@@ -181,8 +181,7 @@ bool DSFWriterImpl::unsent_change_added_to_history(
           return false;
       }
       uint64_t timestamp = static_cast<uint64_t>(change->sourceTimestamp.to_ns());
-      return write(mbuf, serDataRealLength, auto_shm_bigbuffer, timestamp, change->filtered_out_readers,
-                   change->sequenceNumber);
+      return write(mbuf, serDataRealLength, auto_shm_bigbuffer, timestamp, change);
     }
   } else {  // 2 auto 链路
       MultiModeChannel auto_shm_bigbuffer = MultiModeChannel::AUTO;
@@ -210,8 +209,7 @@ bool DSFWriterImpl::unsent_change_added_to_history(
           change->serializedPayload.mbuf = mbuf;
 
           uint64_t timestamp = static_cast<uint64_t>(change->sourceTimestamp.to_ns());
-          return write(mbuf, serDataRealLength, auto_shm_bigbuffer, timestamp, change->filtered_out_readers,
-                       change->sequenceNumber);
+          return write(mbuf, serDataRealLength, auto_shm_bigbuffer, timestamp, change);
       }
   }
 }
@@ -260,15 +258,14 @@ void DSFWriterImpl::LogSendResult(bool success, const std::string& changeType,
                                                    << " success"
                                                    << ", change sequenceNumber" << seqNum);
     } else {
-        DSF_LOG_ERROR(DSF_PUBSUB, ReturnCode_t::RETCODE_PUBSUB_SEND_MBUF_FAILED,
-                      "writer ids:" << get_domain_id() << "," << wGuid << ", send " << changeType << " failed"
-                                    << ", change sequenceNumber" << seqNum);
+        DSF_LOG_WARNING(DSF_PUBSUB,
+                        "writer ids:" << get_domain_id() << "," << wGuid << ", send " << changeType << " failed"
+                                      << ",topicName: " << topicName << ", change sequenceNumber: " << seqNum);
     }
 }
 
 bool DSFWriterImpl::write(const std::shared_ptr<mbuf::Buffer>& mbuf, uint32_t length,
-                          MultiModeChannel auto_shm_bigbuffer, uint64_t timestamp,
-                          const std::vector<vbsutil::xmlparser::GUID_t>& guids, vbs::common::SequenceNumber_t seqNum) {
+                          MultiModeChannel auto_shm_bigbuffer, uint64_t timestamp, vbs::common::CacheChange_t* change) {
     // 发送有如下3个步骤：
     // 1.给旧 reader 发送最新 change
     // 2.给新 reader 发送历史 change
@@ -276,9 +273,10 @@ bool DSFWriterImpl::write(const std::shared_ptr<mbuf::Buffer>& mbuf, uint32_t le
     // 1.给旧 reader 发送最新 change
     std::lock_guard<std::mutex> lock(shmWriterPtr->GetMtxMatchedGs());
 
-    bool success = shmWriterPtr->SendToAllMatchedNTS(mbuf, false, length, auto_shm_bigbuffer, timestamp, guids,
+    bool success = shmWriterPtr->SendToAllMatchedNTS(mbuf, false, length, auto_shm_bigbuffer, timestamp,
+                                                     change->filtered_out_readers,
                                                      [](const ReaderProxy& rp) { return !rp.is_new_online(); });
-    LogSendResult(success, "change", seqNum);
+    LogSendResult(success, "change", change->sequenceNumber);
 
     // 2.给新 reader 发送历史 change
     // 补发前需要 根据qos判断 是否需要补发
@@ -296,7 +294,8 @@ bool DSFWriterImpl::write(const std::shared_ptr<mbuf::Buffer>& mbuf, uint32_t le
             }
             bool success1 = shmWriterPtr->SendToAllMatchedNTS(
                 his_ch->serializedPayload.mbuf, false, his_ch->serializedPayload.length, auto_shm_bigbuffer,
-                static_cast<uint64_t>(his_ch->sourceTimestamp.to_ns()), guids, [=](const ReaderProxy& rp) {
+                static_cast<uint64_t>(his_ch->sourceTimestamp.to_ns()), his_ch->filtered_out_readers,
+                [=](const ReaderProxy& rp) {
                     return (rp.is_new_online() && is_reissue_required(static_cast<int>(dsfWriterQos.durability().kind),
                                                                       static_cast<int>(rp.durabilityKind())));
                 });
@@ -307,7 +306,8 @@ bool DSFWriterImpl::write(const std::shared_ptr<mbuf::Buffer>& mbuf, uint32_t le
         //   reader为best_effort 为新上线 qos一定不会符合补发逻辑 需单发1包最新change 否则新上线的reader会丢首包
         //   reader为reliable 为新上线 且qos不符合补发逻辑 需单发1包最新change 否则新上线的reader会丢首包
         bool success2 = shmWriterPtr->SendToAllMatchedNTS(
-            mbuf, false, length, auto_shm_bigbuffer, timestamp, guids, [=](const ReaderProxy& rp) {
+            mbuf, false, length, auto_shm_bigbuffer, timestamp, change->filtered_out_readers,
+            [=](const ReaderProxy& rp) {
                 return (rp.is_new_online() && !is_reissue_required(static_cast<int>(dsfWriterQos.durability().kind),
                                                                    static_cast<int>(rp.durabilityKind())));
             });
@@ -325,59 +325,61 @@ bool DSFWriterImpl::write(const std::shared_ptr<mbuf::Buffer>& mbuf, uint32_t le
 
 bool DSFWriterImpl::write_meta(const std::shared_ptr<mbuf::Buffer>& mbuf, uint32_t serLength,
                                MultiModeChannel auto_shm_bigbuffer, uint64_t timestamp,
-                               const std::vector<vbsutil::xmlparser::GUID_t>& guids,
-                               vbs::common::SequenceNumber_t seqNum) {
-  // 发送有如下3个步骤：
-  // 1.给旧 reader 发送最新 change
-  // 2.给新 reader 发送历史 change
-  // 3.如果不需要给新 reader 发送历史 change , 就需要给新 reader 补发一包最新change
-  // 1.给旧 reader 发送最新 change
-  std::lock_guard<std::mutex> lock(shmWriterPtr->GetMtxMatchedGs());
+                               vbs::common::CacheChange_t* change) {
+    // 发送有如下3个步骤：
+    // 1.给旧 reader 发送最新 change
+    // 2.给新 reader 发送历史 change
+    // 3.如果不需要给新 reader 发送历史 change , 就需要给新 reader 补发一包最新change
+    // 1.给旧 reader 发送最新 change
+    std::lock_guard<std::mutex> lock(shmWriterPtr->GetMtxMatchedGs());
 
-  bool success = shmWriterPtr->SendMetaToAllMatchedNTS(mbuf, false, serLength, auto_shm_bigbuffer, timestamp, guids,
-                                                       [](const ReaderProxy& rp) { return !rp.is_new_online(); });
-  LogSendResult(success, "change", seqNum);
+    bool success = shmWriterPtr->SendMetaToAllMatchedNTS(mbuf, false, serLength, auto_shm_bigbuffer, timestamp,
+                                                         change->filtered_out_readers,
+                                                         [](const ReaderProxy& rp) { return !rp.is_new_online(); });
+    LogSendResult(success, "change", change->sequenceNumber);
 
-  // 2.给新 reader 发送历史 change
-  // 补发前需要 根据qos判断 是否需要补发
-  // 若需补发且补发失败 当前版本仅输出错误日志提醒
-  if (shmWriterPtr->HasNewOnlineReader()) {
-    for (auto cit = history_->changesBegin(); cit != history_->changesEnd(); ++cit) {
-      vbs::common::CacheChange_t* his_ch = *cit;
-      if (!his_ch->serializedPayload.mbuf) {
-          DSF_LOG_ERROR(DSF_PUBSUB, ReturnCode_t::RETCODE_PUBSUB_CHANGE_MBUF_IS_EMPTY,
-                        "writer ids:" << get_domain_id() << "," << wGuid
-                                      << ", history change mbuf is nullptr, change sequenceNumber"
-                                      << his_ch->sequenceNumber);
-          continue;
-      }
-      bool success1 = shmWriterPtr->SendMetaToAllMatchedNTS(
-          his_ch->serializedPayload.mbuf, false, his_ch->serializedPayload.length, auto_shm_bigbuffer,
-          static_cast<uint64_t>(his_ch->sourceTimestamp.to_ns()), guids, [=](const ReaderProxy& rp) {
-            return (rp.is_new_online() && is_reissue_required(static_cast<int>(dsfWriterQos.durability().kind),
-                                                              static_cast<int>(rp.durabilityKind())));
-          });
-      LogSendResult(success1, "history change", his_ch->sequenceNumber);
+    // 2.给新 reader 发送历史 change
+    // 补发前需要 根据qos判断 是否需要补发
+    // 若需补发且补发失败 当前版本仅输出错误日志提醒
+    if (shmWriterPtr->HasNewOnlineReader()) {
+        for (auto cit = history_->changesBegin(); cit != history_->changesEnd(); ++cit) {
+            vbs::common::CacheChange_t* his_ch = *cit;
+            if (!his_ch->serializedPayload.mbuf) {
+                DSF_LOG_ERROR(DSF_PUBSUB, ReturnCode_t::RETCODE_PUBSUB_CHANGE_MBUF_IS_EMPTY,
+                              "writer ids:" << get_domain_id() << "," << wGuid
+                                            << ", history change mbuf is nullptr, change sequenceNumber"
+                                            << his_ch->sequenceNumber);
+                continue;
+            }
+            bool success1 = shmWriterPtr->SendMetaToAllMatchedNTS(
+                his_ch->serializedPayload.mbuf, false, his_ch->serializedPayload.length, auto_shm_bigbuffer,
+                static_cast<uint64_t>(his_ch->sourceTimestamp.to_ns()), his_ch->filtered_out_readers,
+                [=](const ReaderProxy& rp) {
+                    return (rp.is_new_online() && is_reissue_required(static_cast<int>(dsfWriterQos.durability().kind),
+                                                                      static_cast<int>(rp.durabilityKind())));
+                });
+            LogSendResult(success1, "history change", his_ch->sequenceNumber);
+        }
+
+        // 3.如果不需要给新 reader 发送历史 change , 就需要给新 reader 补发一包最新change
+        //   reader为best_effort 为新上线 qos一定不会符合补发逻辑 需单发1包最新change 否则新上线的reader会丢首包
+        //   reader为reliable 为新上线 且qos不符合补发逻辑 需单发1包最新change 否则新上线的reader会丢首包
+        bool success2 = shmWriterPtr->SendMetaToAllMatchedNTS(
+            mbuf, false, serLength, auto_shm_bigbuffer, timestamp, change->filtered_out_readers,
+            [=](const ReaderProxy& rp) {
+                return (rp.is_new_online() && !is_reissue_required(static_cast<int>(dsfWriterQos.durability().kind),
+                                                                   static_cast<int>(rp.durabilityKind())));
+            });
+        success = success && success2;
+
+        shmWriterPtr->MarkAllReaderOld();
     }
 
-    // 3.如果不需要给新 reader 发送历史 change , 就需要给新 reader 补发一包最新change
-    //   reader为best_effort 为新上线 qos一定不会符合补发逻辑 需单发1包最新change 否则新上线的reader会丢首包
-    //   reader为reliable 为新上线 且qos不符合补发逻辑 需单发1包最新change 否则新上线的reader会丢首包
-    bool success2 = shmWriterPtr->SendMetaToAllMatchedNTS(
-        mbuf, false, serLength, auto_shm_bigbuffer, timestamp, guids, [=](const ReaderProxy& rp) {
-          return (rp.is_new_online() && !is_reissue_required(static_cast<int>(dsfWriterQos.durability().kind),
-                                                             static_cast<int>(rp.durabilityKind())));
-        });
-    success = success && success2;
+    if (success) {
+        shmWriterPtr->IncrementSequenceNumber();
+    }
 
-    shmWriterPtr->MarkAllReaderOld();
-  }
-
-  if (success) {
-    shmWriterPtr->IncrementSequenceNumber();
-  }
-
-  return success;
+    return success;
 }
 
 std::shared_ptr<mbuf::Buffer> DSFWriterImpl::prepare_shm_meta_buffer(uint32_t serDataRealLength,
@@ -452,8 +454,7 @@ bool DSFWriterImpl::write_shm_meta_buffer(uint32_t serDataRealLength, uint32_t n
         return false;
     }
     uint64_t timestamp = static_cast<uint64_t>(change->sourceTimestamp.to_ns());
-    return write_meta(meta_buf, serDataRealLength, auto_shm_bigbuffer, timestamp, change->filtered_out_readers,
-                      change->sequenceNumber);
+    return write_meta(meta_buf, serDataRealLength, auto_shm_bigbuffer, timestamp, change);
 }
 
 bool DSFWriterImpl::write_auto_meta_buffer(uint32_t serDataRealLength, uint32_t nonSerDataRealLength,
@@ -463,8 +464,7 @@ bool DSFWriterImpl::write_auto_meta_buffer(uint32_t serDataRealLength, uint32_t 
         return false;
     }
     uint64_t timestamp = static_cast<uint64_t>(change->sourceTimestamp.to_ns());
-    return write_meta(meta_buf, serDataRealLength, auto_shm_bigbuffer, timestamp, change->filtered_out_readers,
-                      change->sequenceNumber);
+    return write_meta(meta_buf, serDataRealLength, auto_shm_bigbuffer, timestamp, change);
 }
 
 }  // namespace dsfdds

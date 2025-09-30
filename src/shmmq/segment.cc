@@ -37,6 +37,7 @@
 #endif
 #include <unistd.h>
 #include <sys/syscall.h>
+#include "shm_heap_wrapper.h"
 
 /*detect hold mutex process crash*/
 #define ERR_HOLDMUTEX_CRASH 1
@@ -132,10 +133,17 @@ queue_ret_t QueueSegment::InitSegment(const ConfigStruct& config) {
     SetConfig(config);
 
     if (shm::KUNIMEM == config.memory_mode) {
-        shm_manager_ = new shm::ShmUniMem();
+        shm_manager_ = new (std::nothrow) shm::ShmUniMem();
     } else {
         DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_INVALID_ARGUMENT,
-                      "Segment memory_mode is invalid, the memory_mode is: " << config.memory_mode);
+                      "Segment memory_mode is invalid, the memory_mode is: " << config.memory_mode << ",qname: "
+                                                                             << queue_name_ << ",qid:" << queue_id_);
+        return queue_ret_t::RETCODE_SHMMQ_INVALID_ARGUMENT;
+    }
+
+    // log operator new throw issue
+    if (shm_manager_ == nullptr) {
+        DSF_LOG_WARNING(QueueSegment, "new shm_manager failed, qname: " << queue_name_ << ",qid:" << queue_id_);
         return queue_ret_t::RETCODE_SHMMQ_INVALID_ARGUMENT;
     }
 
@@ -148,7 +156,9 @@ queue_ret_t QueueSegment::InitSegment(const ConfigStruct& config) {
     if (ret == queue_ret_t::RETCODE_SHMMQ_SUCCESS) {
         ShmmqProfile::getInstance().Init(segment_->p_profile);
     } else {
-        DSF_LOG_ERROR(DSF_SHMMQ, ret(), "InitSegmentInternal or InitSegmentOpenOnly failed!, return value:" << ret());
+        DSF_LOG_ERROR(DSF_SHMMQ, ret(),
+                      "InitSegmentInternal or InitSegmentOpenOnly failed!, return value:"
+                          << ret() << ",qname: " << queue_name_ << ",qid:" << queue_id_);
     }
     return ret;
 }
@@ -162,10 +172,10 @@ queue_ret_t QueueSegment::WriteNoBlock(const void* ptr) {
 #ifdef ENABLE_DES
         DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_INVALID_ARGUMENT,
                       "WriteNoBlock segment:" << segment_ << ",ptr" << ptr << ",wake up mode:" << GetWakeUpMode()
-                                              << " is invalid! ");
+                                              << " is invalid! " << " qname: " << queue_name_ << ",qid:" << queue_id_);
 #else
         DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_INVALID_ARGUMENT,
-                      "WriteNoBlock segment or buffer is null! ");
+                      "WriteNoBlock segment or buffer is null!  qname: " << queue_name_ << ",qid:" << queue_id_);
 #endif
         return queue_ret_t::RETCODE_SHMMQ_INVALID_ARGUMENT;
     }
@@ -176,7 +186,8 @@ queue_ret_t QueueSegment::WriteNoBlock(const void* ptr) {
     int ret_write_mutex = pthread_mutex_lock_private(&segment_->p_state->multi_write_mtx);
     if (ret_write_mutex == queue_ret_t::RETCODE_SHMMQ_MUTEX_EXCEPTION) {
         DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_MUTEX_LOCK_ERR,
-                      "Compete mutex failed, ret_write_mutex: " << ret_write_mutex);
+                      "Compete mutex failed, ret_write_mutex: " << ret_write_mutex << " qname: " << queue_name_
+                                                                << ",qid:" << queue_id_);
         return static_cast<shmmq::queue_ret_t>(ret_write_mutex);
     }
 
@@ -199,14 +210,18 @@ queue_ret_t QueueSegment::WriteNoBlock(const void* ptr) {
         auto sem_getvalue_ret = sem_getvalue(&segment_->p_state->sem_cond, &sem_value);
         if (sem_getvalue_ret != 0) {
             DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_SEM_OPERATION_ERR,
-                          "WriteNoBlock sem_getvalue return value:" << sem_getvalue_ret << ", errno: " << errno);
+                          "WriteNoBlock sem_getvalue return value:" << sem_getvalue_ret << ", errno: " << errno
+                                                                    << ",qname: " << queue_name_
+                                                                    << ",qid:" << queue_id_);
         }
 
         if (sem_value < SEMAPHORE_LIMIT) {
             auto sem_post_ret = sem_post(&segment_->p_state->sem_cond);
             if (sem_post_ret != 0) {
                 DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_SEM_OPERATION_ERR,
-                              "WriteNoBlock sem_post return value:" << sem_post_ret << ", errno: " << errno);
+                              "WriteNoBlock sem_post return value:" << sem_post_ret << ", errno: " << errno
+                                                                    << ",qname: " << queue_name_
+                                                                    << ",qid:" << queue_id_);
             }
         }
 
@@ -226,16 +241,13 @@ queue_ret_t QueueSegment::WriteNoBlock(const void* ptr) {
     return queue_ret_t::RETCODE_SHMMQ_QUEUE_FULL;
 }
 
-void QueueSegment::AddPeerId(const uint32_t peer_id) {
-    return shm_manager_->ShmAddPeerId(queue_name_.c_str(), peer_id);
-}
-
 queue_ret_t QueueSegment::WaitMessage(uint32_t timeout_ms) {
 #ifdef ENABLE_DES
     if (GetWakeUpMode() == DES_WAKE_UP) {
         DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_INVALID_OPERATION,
-                      "WaitMessage API will not be supported in Des,timeout ms:" << timeout_ms << ",wake up mode:"
-                                                                                 << GetWakeUpMode());
+                      "WaitMessage API will not be supported in Des,timeout ms:"
+                          << timeout_ms << ",wake up mode:" << GetWakeUpMode() << ",qname: " << queue_name_
+                          << ",qid:" << queue_id_);
         return queue_ret_t::RETCODE_SHMMQ_INVALID_OPERATION;
     } else if (GetWakeUpMode() == PTHREAD_CONDITION_WAKE_UP) {
 #endif
@@ -260,7 +272,8 @@ queue_ret_t QueueSegment::WaitMessage(uint32_t timeout_ms) {
                         }
 
                         DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_SEM_OPERATION_ERR,
-                                      "sem_timedwait failed, ret:" << ret << ", errno: " << errno);
+                                      "sem_timedwait failed, ret:" << ret << ", errno: " << errno << ",qname: "
+                                                                   << queue_name_ << ",qid:" << queue_id_);
                         return Utils::ToShmmqErr(errno);
                     }
                 } else {
@@ -268,7 +281,8 @@ queue_ret_t QueueSegment::WaitMessage(uint32_t timeout_ms) {
                     ret = sem_wait(&segment_->p_state->sem_cond);
                     if (ret != 0) {
                         DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_SEM_OPERATION_ERR,
-                                      "sem_wait failed, ret:" << ret << ", errno: " << errno);
+                                      "sem_wait failed, ret:" << ret << ", errno: " << errno
+                                                              << ",qname: " << queue_name_ << ",qid:" << queue_id_);
                         return Utils::ToShmmqErr(errno);
                     }
                 }
@@ -278,7 +292,7 @@ queue_ret_t QueueSegment::WaitMessage(uint32_t timeout_ms) {
 #ifdef ENABLE_DES
     } else {
         DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_INVALID_OPERATION,
-                      "unknown wake up mode:" << GetWakeUpMode());
+                      "unknown wake up mode:" << GetWakeUpMode() << ",qname: " << queue_name_ << ",qid:" << queue_id_);
         return queue_ret_t::RETCODE_SHMMQ_INVALID_OPERATION;
     }
 #endif
@@ -293,10 +307,11 @@ queue_ret_t QueueSegment::ReadNoPop(void* dst, int32_t timeout_ms) {
 #ifdef ENABLE_DES
         DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_INVALID_ARGUMENT,
                       "ReadNoPop segment:" << segment_ << ",dst" << dst << ",wake up mode:" << GetWakeUpMode()
-                                           << ",timeout_ms:" << timeout_ms << " is invalid! ");
+                                           << ",timeout_ms:" << timeout_ms << " is invalid! qname: " << queue_name_
+                                           << ",qid:" << queue_id_);
 #else
         DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_INVALID_ARGUMENT,
-                      "ReadNoDequeue segment or buffer is null! ");
+                      "ReadNoDequeue segment or buffer is null! qname: " << queue_name_ << ",qid:" << queue_id_);
 #endif
         return queue_ret_t::RETCODE_SHMMQ_INVALID_ARGUMENT;
     }
@@ -318,7 +333,7 @@ queue_ret_t QueueSegment::ReadNoPop(void* dst, int32_t timeout_ms) {
     uint64_t try_reader_idx;
     queue_ret_t rw_ret = RWCompetition(try_reader_idx);
     if (rw_ret != queue_ret_t::RETCODE_SHMMQ_SUCCESS) {
-        DSF_LOG_ERROR(DSF_SHMMQ, rw_ret(), "RWCompetition failed");
+        DSF_LOG_WARNING(QueueSegment, "RWCompetition failed in ReadNoPop,ret:" << rw_ret() << ",name:" << queue_name_);
         return rw_ret;
     }
     // ref to : https://li.feishu.cn/wiki/TRmGwPe5qiWl9ykfr7Ac0TUTnHh#Y3LSdxEfKoDTg7xoqiscauDrnrd
@@ -344,7 +359,7 @@ queue_ret_t QueueSegment::Pop() {
     uint64_t try_reader_idx;
     queue_ret_t rw_ret = RWCompetition(try_reader_idx);
     if (rw_ret != queue_ret_t::RETCODE_SHMMQ_SUCCESS) {
-        DSF_LOG_ERROR(DSF_SHMMQ, rw_ret(), "RWCompetition failed");
+        DSF_LOG_WARNING(QueueSegment, "RWCompetition failed in Pop,ret:" << rw_ret() << ",name:" << queue_name_);
         return rw_ret;
     }
 #if !defined(NDK_BUILD) && !defined(AOSP_BUILD)
@@ -363,7 +378,7 @@ queue_ret_t QueueSegment::Pop() {
 queue_ret_t QueueSegment::WriteNoBlock(const mbuf::BufferDescriptor& desc) {
     if (segment_ == nullptr) {
         DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_INVALID_ARGUMENT,
-                      "WriteNoBlock segment or buffer is null! ");
+                      "WriteNoBlock segment or buffer is null! qname: " << queue_name_ << ",qid:" << queue_id_);
         return queue_ret_t::RETCODE_SHMMQ_INVALID_ARGUMENT;
     }
 
@@ -374,7 +389,8 @@ queue_ret_t QueueSegment::WriteNoBlock(const mbuf::BufferDescriptor& desc) {
     int ret_write_mutex = pthread_mutex_lock_private(&segment_->p_state->multi_write_mtx);
     if (ret_write_mutex == queue_ret_t::RETCODE_SHMMQ_MUTEX_EXCEPTION) {
         DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_MUTEX_LOCK_ERR,
-                      "Compete mutex failed, ret_write_mutex: " << ret_write_mutex);
+                      "Compete mutex failed, ret_write_mutex: " << ret_write_mutex << ",qname: " << queue_name_
+                                                                << ",qid:" << queue_id_);
         return static_cast<shmmq::queue_ret_t>(ret_write_mutex);
     }
 
@@ -404,7 +420,8 @@ queue_ret_t QueueSegment::WriteNoBlock(const mbuf::BufferDescriptor& desc) {
         auto sem_getvalue_ret = sem_getvalue(&segment_->p_state->sem_cond, &sem_value);
         if (sem_getvalue_ret != 0) {
             DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_SEM_OPERATION_ERR,
-                          "WriteNoBlock sem_getvalue ret value:" << sem_getvalue_ret << ", errno: " << errno);
+                          "WriteNoBlock sem_getvalue ret value:" << sem_getvalue_ret << ", errno: " << errno
+                                                                 << ",qname: " << queue_name_ << ",qid:" << queue_id_);
         }
 #endif
         if (sem_value < SEMAPHORE_LIMIT) {
@@ -417,7 +434,8 @@ queue_ret_t QueueSegment::WriteNoBlock(const mbuf::BufferDescriptor& desc) {
 #endif
             if (sem_post_ret != 0) {
                 DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_SEM_OPERATION_ERR,
-                              "WriteNoBlock event post ret value:" << sem_post_ret << ", errno: " << errno);
+                              "WriteNoBlock event post ret value:" << sem_post_ret << ", errno: " << errno << ",qname: "
+                                                                   << queue_name_ << ",qid:" << queue_id_);
             }
         }
 
@@ -438,9 +456,10 @@ queue_ret_t QueueSegment::WriteNoBlock(const mbuf::BufferDescriptor& desc) {
             auto sem_getvalue_ret_dfx = sem_getvalue(&segment_->p_state->sem_cond, &sem_value);
 #endif
             if (sem_getvalue_ret_dfx != 0) {
-                DSF_LOG_ERROR(
-                    DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_SEM_OPERATION_ERR,
-                    "WriteNoBlock sem_getvalue return value:" << sem_getvalue_ret_dfx << ", errno: " << errno);
+                DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_SEM_OPERATION_ERR,
+                              "WriteNoBlock sem_getvalue return value:" << sem_getvalue_ret_dfx << ", errno: " << errno
+                                                                        << ",qname: " << queue_name_
+                                                                        << ",qid:" << queue_id_);
             }
             ss << ", after sem post sem_value:" << sem_value;
             DSF_LOG_INFO(shmmq, "desc info: " << desc << ",  shmmq info: " << ss.str());
@@ -466,7 +485,7 @@ queue_ret_t QueueSegment::WriteNoBlock(const mbuf::BufferDescriptor& desc) {
 queue_ret_t QueueSegment::OverWriteNoBlock(const mbuf::BufferDescriptor& desc) {
     if (segment_ == nullptr) {
         DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_INVALID_ARGUMENT,
-                      "OverWriteNoBlock segment or buffer is null! ");
+                      "OverWriteNoBlock segment or buffer is null! qname: " << queue_name_ << ",qid:" << queue_id_);
         return queue_ret_t::RETCODE_SHMMQ_INVALID_ARGUMENT;
     }
     return EnqueueData(desc);
@@ -488,7 +507,7 @@ queue_ret_t QueueSegment::ReadBlock(mbuf::BufferDescriptor& desc, uint32_t timeo
     uint64_t try_reader_idx;
     queue_ret_t rw_ret = RWCompetition(try_reader_idx);
     if (rw_ret != queue_ret_t::RETCODE_SHMMQ_SUCCESS) {
-        DSF_LOG_ERROR(DSF_SHMMQ, rw_ret(), "RWCompetition failed");
+        DSF_LOG_WARNING(QueueSegment, "RWCompetition failed in ReadBlock,ret:" << rw_ret() << ",name:" << queue_name_);
         return rw_ret;
     }
 
@@ -544,7 +563,7 @@ queue_ret_t QueueSegment::ReadNoBlock(mbuf::BufferDescriptor& desc) {
     uint64_t try_reader_idx;
     queue_ret_t rw_ret = RWCompetition(try_reader_idx);
     if (rw_ret != queue_ret_t::RETCODE_SHMMQ_SUCCESS) {
-        DSF_LOG_ERROR(DSF_SHMMQ, rw_ret(), "RWCompetition failed");
+        DSF_LOG_WARNING(QueueSegment, "RWCompetition failed in ReadNoBlock,ret:" << rw_ret() << ",name:" << queue_name_);
         return rw_ret;
     }
 
@@ -592,7 +611,8 @@ queue_ret_t QueueSegment::EnqueueData(const mbuf::BufferDescriptor& desc) const 
     int ret_write_mutex = pthread_mutex_lock_private(&segment_->p_state->multi_write_mtx);
     if (ret_write_mutex == queue_ret_t::RETCODE_SHMMQ_MUTEX_EXCEPTION) {
         DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_MUTEX_LOCK_ERR,
-                      "Compete mutex failed, ret_write_mutex: " << ret_write_mutex);
+                      "Compete mutex failed, ret_write_mutex: " << ret_write_mutex << ",qname: " << queue_name_
+                                                                << ",qid:" << queue_id_);
         return static_cast<shmmq::queue_ret_t>(ret_write_mutex);
     }
     uint64_t w_idx = atomic_load(&segment_->p_state->write_index);
@@ -636,7 +656,9 @@ queue_ret_t QueueSegment::EnqueueData(const mbuf::BufferDescriptor& desc) const 
     auto sem_getvalue_ret = sem_getvalue(&segment_->p_state->sem_cond, &sem_value);
     if (sem_getvalue_ret != 0) {
         DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_SEM_OPERATION_ERR,
-                      "OverWriteNoBlock sem_getvalue return value:" << sem_getvalue_ret << ", errno: " << errno);
+                      "OverWriteNoBlock sem_getvalue return value:" << sem_getvalue_ret << ", errno: " << errno
+                                                                    << ",qname: " << queue_name_
+                                                                    << ",qid:" << queue_id_);
     }
 #endif
     if (sem_value < SEMAPHORE_LIMIT) {
@@ -649,7 +671,9 @@ queue_ret_t QueueSegment::EnqueueData(const mbuf::BufferDescriptor& desc) const 
 #endif
         if (sem_post_ret != 0) {
             DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_SEM_OPERATION_ERR,
-                          "OverWriteNoBlock event post return value:" << sem_post_ret << ", errno: " << errno);
+                          "OverWriteNoBlock event post return value:" << sem_post_ret << ", errno: " << errno
+                                                                      << ",qname: " << queue_name_
+                                                                      << ",qid:" << queue_id_);
         }
     }
     // update enqueue profile
@@ -694,15 +718,24 @@ queue_ret_t QueueSegment::HandleQueueFull(const mbuf::BufferDescriptor& desc, co
         // DSF_LOG_WARNING(shmmq, "trying to get write permission."
         //                              << rw_lock_free << " try_idx " <<
         //                              try_idx);
-        rw_lock_free = RW_LOCK_FREE;
 
         uint64_t duration = static_cast<uint64_t>(Utils::GetTime_NS()) - start_time_us;
         // time unit ns
         if (duration > RW_TIMEOUT_NS) {
-            DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_TIME_OUT, "overwrite timeout: " << duration);
+            DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_TIME_OUT,
+                          "overwrite timeout: " << duration << ",desc:" << desc.timestamp() << "," << desc.pid() << ","
+                                                << desc.writer_id() << "," << desc.writer_participant_id() << ","
+                                                << desc.reader_id_ << "," << desc.sequence_number_high_ << ","
+                                                << desc.sequence_number_low_ << ",qid:" << GetQueueId()
+                                                << ",qname:" << queue_name_
+                                                << ",w_idx:" << atomic_load(&segment_->p_state->write_index)
+                                                << ",r_idx:" << atomic_load(&segment_->p_state->read_index)
+                                                << ",p_block:" << atomic_load(&segment_->p_block[try_idx])
+                                                << ",rw_lock_free:" << rw_lock_free);
             static_cast<void>(pthread_mutex_unlock(&segment_->p_state->multi_write_mtx));
             return queue_ret_t::RETCODE_SHMMQ_TIME_OUT;
         }
+        rw_lock_free = RW_LOCK_FREE;
     }
 
     void* dst = reinterpret_cast<char*>(segment_->p_buf) + (try_idx * blk_buf_size);
@@ -744,15 +777,20 @@ queue_ret_t QueueSegment::RWCompetition(uint64_t& r_index) {
         while (!atomic_compare_exchange_weak_explicit(&segment_->p_block[try_idx], &rw_lock_free, READ_EXCLUSIVE,
                                                       std::memory_order_acq_rel, std::memory_order_relaxed)) {
             // DSF_LOG_WARNING(shmmq, "trying to get read permission.");
-            rw_lock_free = RW_LOCK_FREE;
 
             uint64_t duration_ns = Utils::GetTime_NS() - start_time_ns;
             // time unit ns
             if (duration_ns > RW_TIMEOUT_NS) {
-                DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_TIME_OUT, " get lock time out!");
+                DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_TIME_OUT,
+                              "RWCompetition timeout: " << duration_ns << ",r_index:" << r_index
+                                                        << ",qname:" << queue_name_ << ",qid:" << GetQueueId()
+                                                        << ",w_idx:" << atomic_load(&segment_->p_state->write_index)
+                                                        << ",r_idx:" << atomic_load(&segment_->p_state->read_index)
+                                                        << ",p_block:" << atomic_load(&segment_->p_block[try_idx])
+                                                        << ",rw_lock_free:" << rw_lock_free);
                 return queue_ret_t::RETCODE_SHMMQ_TIME_OUT;
             }
-
+            rw_lock_free = RW_LOCK_FREE;
             read_idx_current = atomic_load(&segment_->p_state->read_index);
             try_idx = IndexMod(read_idx_current, config_.aligned_queue_size);
         }
@@ -765,13 +803,18 @@ queue_ret_t QueueSegment::RWCompetition(uint64_t& r_index) {
             r_index = try_idx;
             return queue_ret_t::RETCODE_SHMMQ_SUCCESS;
         } else if (read_idx_current < atomic_load(&segment_->p_state->read_index)) {
-            DSF_LOG_WARNING(shmmq, "writer moved reader index, re-competition!");
+            DSF_LOG_WARNING(shmmq, "writer moved reader index, re-competition!,qname:"
+                                       << queue_name_ << ",qid:" << GetQueueId()
+                                       << ",w_idx:" << atomic_load(&segment_->p_state->write_index)
+                                       << ",r_idx:" << atomic_load(&segment_->p_state->read_index));
             static_cast<void>(atomic_fetch_sub(&segment_->p_block[try_idx], 1));
             read_idx_current = atomic_load(&segment_->p_state->read_index);
             try_idx = IndexMod(read_idx_current, config_.aligned_queue_size);
         } else {
             DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_INVALID_OPERATION,
-                          "read_idx_current should never be larger than read_index!");
+                          "read_idx_current larger than read_index!,qname:"
+                              << queue_name_ << ",qid:" << GetQueueId() << ",read_idx_current:" << read_idx_current
+                              << ",r_idx:" << atomic_load(&segment_->p_state->read_index));
         }
     }
     return queue_ret_t::RETCODE_SHMMQ_INVALID_READER_INDEX;
@@ -782,7 +825,8 @@ bool QueueSegment::IsQueueFull() const {
     uint64_t w_idx = atomic_load(&segment_->p_state->write_index);
     if (r_idx > w_idx) {
         DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_QUEUE_FULL_INDEX_ERR,
-                      "IsQueueFull index error, r_idx:" << r_idx << ">w_idx:" << w_idx);
+                      "IsQueueFull index error, r_idx:" << r_idx << ">w_idx:" << w_idx << ",qname: " << queue_name_
+                                                        << ",qid:" << queue_id_);
     }
     return (static_cast<int64_t>(w_idx - r_idx) >= config_.queue_size) ? true : false;
 }
@@ -792,7 +836,8 @@ bool QueueSegment::IsQueueEmpty() const {
     uint64_t w_idx = atomic_load(&segment_->p_state->write_index);
     if (r_idx > w_idx) {
         DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_QUEUE_EMPTY_INDEX_ERR,
-                      "IsQueueEmpty index error, r_idx:" << r_idx << ">w_idx:" << w_idx);
+                      "IsQueueEmpty index error, r_idx:" << r_idx << ">w_idx:" << w_idx << ",qname: " << queue_name_
+                                                         << ",qid:" << queue_id_);
     }
 
     return (r_idx >= w_idx) ? true : false;
@@ -836,7 +881,7 @@ queue_ret_t QueueSegment::InitSegmentInternal() {
 
     if (segment_ == nullptr) {
         DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS,
-                      "shm segment ptr is nullptr, queue name: " << queue_name_);
+                      "shm segment ptr is nullptr, queue name: " << queue_name_ << ",qid:" << queue_id_);
         return queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS;
     }
 
@@ -858,7 +903,8 @@ queue_ret_t QueueSegment::InitSegmentInternal() {
     // get field p_buf
     segment_->p_buf = GetShmBufAddr(shm_ptr, segment_->p_config->aligned_queue_size);
     if (segment_->p_buf == nullptr) {
-        DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS, "shm p_buf ptr null!");
+        DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS,
+                      "shm p_buf ptr null! ,qname: " << queue_name_ << ",qid:" << queue_id_);
         return queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS;
     }
 
@@ -866,7 +912,8 @@ queue_ret_t QueueSegment::InitSegmentInternal() {
     segment_->p_reserved =
         GetShmReservedAddr(shm_ptr, segment_->p_config->block_buf_size, segment_->p_config->aligned_queue_size);
     if (segment_->p_reserved == nullptr) {
-        DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS, "shm p_reserved ptr null!");
+        DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS,
+                      "shm p_reserved ptr null! qname: " << queue_name_ << ",qid:" << queue_id_);
         return queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS;
     }
 
@@ -876,7 +923,8 @@ queue_ret_t QueueSegment::InitSegmentInternal() {
 queue_ret_t QueueSegment::InitBlocks(void* shm_ptr) {  // get field p_block
     std::atomic_int* blocks = GetShmAtomicBlockAddr(shm_ptr);
     if (blocks == nullptr) {
-        DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS, "shm blocks ptr null!");
+        DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS,
+                      "shm blocks ptr null! qname: " << queue_name_ << ",qid:" << queue_id_);
         return queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS;
     }
     segment_->p_block = blocks;
@@ -905,7 +953,8 @@ queue_ret_t QueueSegment::InitProfile(void* shm_ptr) {
     // get field p_profile
     segment_->p_profile = GetShmProfileAddr(shm_ptr);
     if (segment_->p_profile == nullptr) {
-        DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS, "shm profile ptr is null!");
+        DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS,
+                      "shm profile ptr is null! qname: " << queue_name_ << ",qid:" << queue_id_);
         return queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS;
     }
     if (!is_open_only_) {
@@ -920,14 +969,16 @@ queue_ret_t QueueSegment::InitState(void* shm_ptr) {
     ConfigStruct* config_ptr = GetShmConfigAddr(shm_ptr);
 
     if (config_ptr == nullptr) {
-        DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS, "shm config ptr null!");
+        DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS,
+                      "shm config ptr null! qname: " << queue_name_ << ",qid:" << queue_id_);
         return queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS;
     }
     segment_->p_config = config_ptr;
     // init config
     queue_ret_t conf_ret = InitShmConfig(segment_->p_config, is_open_only_);
     if (conf_ret != queue_ret_t::RETCODE_SHMMQ_SUCCESS) {
-        DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS, "InitShmConfig failed.");
+        DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS,
+                      "InitShmConfig failed. qname: " << queue_name_ << ",qid:" << queue_id_);
         return conf_ret;
     }
 
@@ -935,7 +986,8 @@ queue_ret_t QueueSegment::InitState(void* shm_ptr) {
     StateStruct* state_ptr = GetShmStateAddr(shm_ptr);
 
     if (state_ptr == nullptr) {
-        DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS, "shm state ptr null!");
+        DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS,
+                      "shm state ptr null! qname: " << queue_name_ << ",qid:" << queue_id_);
         return queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS;
     }
     segment_->p_state = state_ptr;
@@ -943,7 +995,8 @@ queue_ret_t QueueSegment::InitState(void* shm_ptr) {
     if (!is_open_only_) {
         queue_ret_t state_ret = InitShmState(state_ptr);
         if (state_ret != queue_ret_t::RETCODE_SHMMQ_SUCCESS) {
-            DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS, "InitShmState failed.");
+            DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS,
+                          "InitShmState failed qname: " << queue_name_ << ",qid:" << queue_id_);
             return state_ret;
         }
     }
@@ -954,7 +1007,7 @@ void QueueSegment::SegmentCreate() {
     segment_ = new (std::nothrow) SegmentStruct();
     if (segment_ == nullptr) {
         DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_PUBSUB_CREATE_OBJECT_ERR,
-                      "create Segment Failed, the queue name is:" << queue_name_);
+                      "create Segment Failed. qname: " << queue_name_ << ",qid:" << queue_id_);
     }
 }
 
@@ -984,7 +1037,8 @@ void QueueSegment::ShmInit(void** shm_ptr) {
 queue_ret_t QueueSegment::InitSegmentOpenOnly() {
     void* shm_ptr = shm_manager_->ShmOpen(queue_name_.c_str());
     if (shm_ptr == nullptr) {
-        DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS, "shm ptr null!");
+        DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS,
+                      "shm ptr null!" << " qname: " << queue_name_ << ",qid:" << queue_id_);
         return queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS;
     }
 
@@ -992,7 +1046,7 @@ queue_ret_t QueueSegment::InitSegmentOpenOnly() {
 
     if (segment_ == nullptr) {
         DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS,
-                      "shm segment ptr is nullptr, the queue name is: " << queue_name_);
+                      "shm segment ptr is nullptr, qname: " << queue_name_ << ",qid:" << queue_id_);
         return queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS;
     }
 
@@ -1001,7 +1055,8 @@ queue_ret_t QueueSegment::InitSegmentOpenOnly() {
     ConfigStruct* config_ptr = GetShmConfigAddr(shm_ptr);
 
     if (config_ptr == nullptr) {
-        DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS, "shm config ptr null!");
+        DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS,
+                      "shm config ptr null! qname: " << queue_name_ << ",qid:" << queue_id_);
         return queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS;
     }
     segment_->p_config = config_ptr;
@@ -1010,7 +1065,8 @@ queue_ret_t QueueSegment::InitSegmentOpenOnly() {
     StateStruct* state_ptr = GetShmStateAddr(shm_ptr);
 
     if (state_ptr == nullptr) {
-        DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS, "shm state ptr null!");
+        DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS,
+                      "shm state ptr null! qname: " << queue_name_ << ",qid:" << queue_id_);
         return queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS;
     }
     segment_->p_state = state_ptr;
@@ -1018,7 +1074,8 @@ queue_ret_t QueueSegment::InitSegmentOpenOnly() {
     // get field p_profile
     segment_->p_profile = GetShmProfileAddr(shm_ptr);
     if (segment_->p_profile == nullptr) {
-        DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS, "shm profile ptr is null!");
+        DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS,
+                      "shm profile ptr is null! qname: " << queue_name_ << ",qid:" << queue_id_);
         return queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS;
     }
 
@@ -1027,7 +1084,8 @@ queue_ret_t QueueSegment::InitSegmentOpenOnly() {
     // get field p_block
     std::atomic_int* blocks = GetShmAtomicBlockAddr(shm_ptr);
     if (blocks == nullptr) {
-        DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS, "shm blocks ptr null!");
+        DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS,
+                      "shm blocks ptr null! qname: " << queue_name_ << ",qid:" << queue_id_);
         return queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS;
     }
     segment_->p_block = blocks;
@@ -1039,11 +1097,28 @@ queue_ret_t QueueSegment::InitSegmentOpenOnly() {
     // get field p_buf
     segment_->p_buf = GetShmBufAddr(shm_ptr, segment_->p_config->aligned_queue_size);
     if (segment_->p_buf == nullptr) {
-        DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS, "shm p_buf ptr null!");
+        DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS,
+                      "shm p_buf ptr null! qname: " << queue_name_ << ",qid:" << queue_id_);
         return queue_ret_t::RETCODE_SHMMQ_BAD_ADDRESS;
     }
     return queue_ret_t::RETCODE_SHMMQ_SUCCESS;
 }
+
+std::unique_ptr<struct parse_type> QueueSegment::unique_type = std::make_unique<parse_type>();
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+static void buf_parser(struct sys_heap_buf_info* info) {
+    std::unique_ptr<struct parse_type> tmp_type = std::make_unique<struct parse_type>();
+    memcpy(tmp_type->name, info->name, BUF_NAME_LEN);
+    QueueSegment::unique_type.swap(tmp_type);
+}
+
+#ifdef __cplusplus
+}
+#endif
 
 queue_ret_t QueueSegment::InitShmConfig(ConfigStruct* const shm_config, bool open_only) {
     if (!open_only) {
@@ -1062,6 +1137,12 @@ queue_ret_t QueueSegment::InitShmConfig(ConfigStruct* const shm_config, bool ope
 #endif
     } else {
         if (queue_id_ != 0 && config_.queue_role == WRITER) {
+            query_t query_type = QUERY_BY_UUID;
+            int ret = shm_heap_query(query_type, &queue_id_, buf_parser);
+            if (0 != ret) {
+                DSF_LOG_INFO(DSF_SHMMQ, "shm_heap_query error, ret: " << ret << ",qid: " << queue_id_);
+            }
+            queue_name_ = unique_type->name;
             SetConfigFromSegment();
         } else {
             if (!CompareShmConfig()) {
@@ -1130,7 +1211,8 @@ queue_ret_t QueueSegment::InitShmState(StateStruct* state) {
         DSF_LOG_INFO(shmmq, "init event_cond done");
     } else {
         DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_INVALID_ARGUMENT,
-                      "shmmq wake up mode:" << config_.wake_up_mode << " invalid!!");
+                      "shmmq wake up mode:" << config_.wake_up_mode << " invalid! qname: " << queue_name_
+                                            << ",qid:" << queue_id_);
     }
 #endif
 #if !defined(NDK_BUILD) && !defined(AOSP_BUILD)

@@ -92,8 +92,9 @@ queue_ret_t MessageQueue::Init() {
             return ret;
         }
     } catch (const std::exception& e) {
-        DSF_LOG_ERROR(DSF_SHMMQ, ret(),
-                      "Failed to create Queue Segment, the error is: " << e.what() << ",name:" << name_);
+        DSF_LOG_ERROR(
+            DSF_SHMMQ, ret(),
+            "Failed to create Queue Segment, the error is: " << e.what() << ",qname:" << name_ << ",qid:" << queueId_);
 
         if (segment_ != nullptr) {
             delete segment_;
@@ -107,25 +108,23 @@ queue_ret_t MessageQueue::Init() {
     return ret;
 }
 
-void MessageQueue::AddPeerId(const uint32_t peer_id) {
-    return segment_->AddPeerId(peer_id);
-}
-
 queue_ret_t MessageQueue::Enqueue(const mbuf::BufferDescriptor& desc) {
     if (queue_attr_.queue_block_type == OTHER_TYPE) {
         DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_INVALID_OPERATION,
-                      "Message queue block type not match, name:" << name_);
+                      "Message queue block type not match(Enqueue), qname:"
+                          << name_ << ",qid:" << queueId_ << ",queue block type: " << queue_attr_.queue_block_type);
         return queue_ret_t::RETCODE_SHMMQ_INVALID_OPERATION;
     }
     if (!inited_) {
         DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_INVALID_OPERATION,
-                      "Message queue is not inited, name:" << name_);
+                      "Message queue is not inited(Enqueue), qname:" << name_ << ",qid:" << queueId_);
         return queue_ret_t::RETCODE_SHMMQ_INVALID_OPERATION;
     }
 
     if (segment_->GetConfig().queue_role != WRITER) {
         DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_INVALID_ARGUMENT,
-                      "Only Writer can enqueue, but current role is:" << segment_->GetConfig().queue_role);
+                      "Only Writer can enqueue, but current role is:" << segment_->GetConfig().queue_role
+                                                                      << ", qname:" << name_ << ",qid:" << queueId_);
         return queue_ret_t::RETCODE_SHMMQ_INVALID_ARGUMENT;
     }
 
@@ -144,18 +143,19 @@ queue_ret_t MessageQueue::Enqueue(const mbuf::BufferDescriptor& desc) {
 queue_ret_t MessageQueue::Dequeue(mbuf::BufferDescriptor& desc) {
     if (queue_attr_.queue_block_type == OTHER_TYPE) {
         DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_INVALID_OPERATION,
-                      "Message queue block type not match, name: " << name_);
+                      "Message queue block type not match(Dequeue), qname: " << name_ << ",qid:" << queueId_);
         return queue_ret_t::RETCODE_SHMMQ_INVALID_OPERATION;
     }
     if (!inited_) {
         DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_INVALID_OPERATION,
-                      "Message queue is not inited, name: " << name_);
+                      "Message queue is not inited(Dequeue), qname: " << name_ << ",qid:" << queueId_);
         return queue_ret_t::RETCODE_SHMMQ_INVALID_OPERATION;
     }
 
     if (segment_->GetConfig().queue_role != READER) {
         DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_INVALID_ARGUMENT,
-                      "Only Reader can Dequeue, but current role is:" << segment_->GetConfig().queue_role);
+                      "Only Reader can Dequeue, but current role is:" << segment_->GetConfig().queue_role
+                                                                      << ",qname:" << name_ << ",qid:" << queueId_);
         return queue_ret_t::RETCODE_SHMMQ_INVALID_ARGUMENT;
     }
 
@@ -164,19 +164,21 @@ queue_ret_t MessageQueue::Dequeue(mbuf::BufferDescriptor& desc) {
 
 queue_ret_t MessageQueue::Dequeue(mbuf::BufferDescriptor& desc, uint32_t timeout_ms) {
     if (queue_attr_.queue_block_type == OTHER_TYPE) {
-        DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_INVALID_OPERATION,
-                      "Message queue block type not match, name: " << name_);
+        DSF_LOG_ERROR(
+            DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_INVALID_OPERATION,
+            "Message queue block type not match(Dequeue with timeout), qname: " << name_ << ",qid:" << queueId_);
         return queue_ret_t::RETCODE_SHMMQ_INVALID_OPERATION;
     }
     if (!inited_) {
         DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_INVALID_OPERATION,
-                      "Message queue is not inited, name: " << name_);
+                      "Message queue is not inited(Dequeue with timeout), qname: " << name_ << ",qid:" << queueId_);
         return queue_ret_t::RETCODE_SHMMQ_INVALID_OPERATION;
     }
 
     if (segment_->GetConfig().queue_role != READER) {
         DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_INVALID_ARGUMENT,
-                      "Only Reader can Dequeue, but current role is:" << segment_->GetConfig().queue_role);
+                      "Only Reader can Dequeue(Dequeue with timeout), but current role is:"
+                          << segment_->GetConfig().queue_role << ",qname:" << name_ << ",qid:" << queueId_);
         return queue_ret_t::RETCODE_SHMMQ_INVALID_ARGUMENT;
     }
 
@@ -186,7 +188,7 @@ queue_ret_t MessageQueue::Dequeue(mbuf::BufferDescriptor& desc, uint32_t timeout
 queue_ret_t MessageQueue::WaitMessage(uint32_t timeout_ms) {
     if (!inited_) {
         DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_INVALID_OPERATION,
-                      "Message queue is not inited, name: " << name_);
+                      "Message queue is not inited(WaitMessage), qname: " << name_ << ",qid:" << queueId_);
         return queue_ret_t::RETCODE_SHMMQ_INVALID_OPERATION;
     }
 
@@ -199,20 +201,23 @@ bool MessageQueue::CheckAttr() {
     }
 
     if (queue_attr_.role >= ROLE_INVALID) {
-        DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_CHECK_ATTRIBUTE_FAILED,
-                      "Check attribute failed ,unknown role: " << queue_attr_.role);
+        DSF_LOG_ERROR(
+            DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_CHECK_ATTRIBUTE_FAILED,
+            "Check attribute failed ,unknown role: " << queue_attr_.role << ", qname:" << name_ << ",qid:" << queueId_);
         return false;
     }
     if (queue_attr_.queue_mode >= MODE_INVALID) {
         DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_CHECK_ATTRIBUTE_FAILED,
-                      "Check attribute failed ,unknown mode: " << queue_attr_.queue_mode);
+                      "Check attribute failed ,unknown mode: " << queue_attr_.queue_mode << ", qname:" << name_
+                                                               << ",qid:" << queueId_);
         return false;
     }
 
     // 仅仅在reader下判断
     if (queue_attr_.role == READER && queue_attr_.queue_size == 0U) {
         DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_CHECK_ATTRIBUTE_FAILED,
-                      "Check attribute failed ,illegal queue size: " << queue_attr_.queue_size);
+                      "Check attribute failed ,illegal queue size: " << queue_attr_.queue_size << ", qname:" << name_
+                                                                     << ",qid:" << queueId_);
 
         return false;
     }
@@ -231,7 +236,8 @@ uint32_t MessageQueue::get_size() const {
     if (segment_) {
         return segment_->Getsize();
     } else {
-        DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_INVALID_ARGUMENT, "segment_ is nullptr");
+        DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_INVALID_ARGUMENT,
+                      "segment_ is nullptr" << ", qname:" << name_ << ",qid:" << queueId_);
         return 0;
     }
 }
@@ -240,7 +246,8 @@ uint32_t MessageQueue::get_queue_id() const {
     if (segment_) {
         return segment_->GetQueueId();
     } else {
-        DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_INVALID_ARGUMENT, "segment_ is nullptr");
+        DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_INVALID_ARGUMENT,
+                      "segment_ is nullptr" << ", qname:" << name_ << ",qid:" << queueId_);
         return 0;
     }
 }

@@ -28,10 +28,10 @@ bool BufRefRecord::IsRefBy(UserID userId) const {
 
 UserID BufRefRecord::AddUserID(const PID pid) {
     // 由于owner不再共用这个函数 user的遍历开始索引从1开始
-    // 出于性能的和多个槽位的重试考虑，这里还保持compare_exchange_weak的使用
+    // 出于性能的和多个槽位的重试考虑，这里原本保持compare_exchange_weak的使用，但是在实车上出现了伪失败的现象，因此改成compare_exchange_strong
     for (size_t i = 1U; i < userPids.size(); i++) {
         PID emptyPid {0U};
-        if (userPids[i].compare_exchange_weak(emptyPid, pid)) {
+        if (userPids[i].compare_exchange_strong(emptyPid, pid)) {
             auto oldState = RefState::INVALID;
             // 虽然pid可以换槽位，但是userStates没有其他槽位可选，
             // 这里从compare_exchange_weak 改为 compare_exchange_strong 避免fail spuriously

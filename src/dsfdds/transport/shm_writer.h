@@ -197,13 +197,6 @@ class ShmWriter : public TransportEntity, public vbsutil::statistics::Statistics
     std::atomic<bool> force_kill_;
 
  private:
-#ifdef EDDS_METRICS
-    uint64_t last_metric_send_count_ = 0U;
-    uint64_t metric_send_count_ = 0U;
-    uint32_t metric_send_count_diff_ = 0U;
-    uint32_t metric_data_size_sum = 0U;
-    void CountWriterMetrics(bool writer_success, uint32_t data_size);
-#endif
     const std::string& getTopicName() const override;
 
 #ifdef DSFDDS_STATISTICS
@@ -222,7 +215,6 @@ class ShmWriter : public TransportEntity, public vbsutil::statistics::Statistics
     ReturnCode_t SendRetry(bool is_retry, const MatchedReaderIterator& it, const mbuf::BufferDescriptor& msg) const;
     void HandleSendRet(ReturnCode_t ret, const MatchedReaderIterator& it,
                        const std::shared_ptr<mbuf::ShareBufferOwner>&);
-
     // membuf
     std::shared_ptr<mbuf::BufferPoolOwnerManager> pool_owner_manager_;
 
@@ -233,6 +225,14 @@ class ShmWriter : public TransportEntity, public vbsutil::statistics::Statistics
     inline bool vbs_reader_not_filter_out(const std::vector<vbsutil::xmlparser::GUID_t>& guids,
                                           const vbsutil::xmlparser::GUID_t& reader_guid);
     vbsutil::xmlparser::GUID_t guid_t;
+
+#ifdef EDDS_METRICS
+    uint64_t last_metric_send_count_ = 0U;
+    uint64_t metric_send_count_ = 0U;
+    uint32_t metric_send_count_diff_ = 0U;
+    uint32_t metric_data_size_sum = 0U;
+    void CountWriterMetrics(bool writer_success, uint32_t data_size);
+#endif
 };
 
 }  // namespace dsfdds

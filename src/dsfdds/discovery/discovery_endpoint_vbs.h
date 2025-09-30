@@ -44,9 +44,6 @@ class VbsDiscoveryEndpoint : public DiscoveryEndpoint {
     bool ProcessWriterReaderUnMatch(const uint32_t domain_id, const vbsutil::xmlparser::GUID_t& local_guid,
                                     const vbs::RemoteEndpointInfo& rdata);
 
-    void ReaderAddPeerId(const uint32_t domain_id, const vbsutil::xmlparser::GUID_t& reader_guid,
-                         const vbsutil::xmlparser::GUID_t& writer_guid);
-
     bool ProcessReaderWriterMatch(const uint32_t domain_id, const vbsutil::xmlparser::GUID_t& local_guid,
                                   const vbs::RemoteEndpointInfo& wdata);
     bool ProcessReaderWriterUnMatch(const uint32_t domain_id, const vbsutil::xmlparser::GUID_t& local_guid,

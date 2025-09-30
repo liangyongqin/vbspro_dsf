@@ -85,11 +85,12 @@ class ShmCreator {
     static ShmReader* CreateSharedQueueShmReader(GUID_s guid, int16_t entity_id, ReaderListener* const readerListener,
                                                  const std::string& topic_name, const DataReaderQos& reader_qos,
                                                  bool is_static_discovery, std::shared_ptr<shmmq::MessageQueue> mq);
+#if 0
     static ShmReader* CreateSharedQueueShmReader(uint32_t domainID, vbsutil::xmlparser::GUID_t guid, int16_t entity_id,
                                                  ReaderListener* const readerListener, const std::string& topic_name,
                                                  std::string& topic_type, const DataReaderQos& reader_qos,
                                                  bool is_static_discovery, std::shared_ptr<shmmq::MessageQueue> mq);
-
+#endif
     static bool RemoveShmReader(std::shared_ptr<DiscoveryEndpoint> discovery_endpoint, ShmReader* reader,
                                 const DataReaderQos& qos);
 

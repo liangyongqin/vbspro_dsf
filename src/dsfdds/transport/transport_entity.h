@@ -62,7 +62,7 @@ class TransportEntity {
           topic_type_(topic_type),
           is_static_discovery_(is_static_discovery),
           reliability_kind_(reliability_kind) {}
-    ~TransportEntity() = default;
+    virtual ~TransportEntity() = default;
 
     inline uint16_t get_domain_id() const { return domain_id_; }
     inline uint16_t get_participant_id() const { return participant_id_; }

@@ -49,7 +49,6 @@ class DSFReader : public vbs::dispatcher::SubstrateReader {
    */
     void disable() override;
 
-    void set_trust_remote_endpoint(const GUID_t& wguid) override;
     bool add_matched_writer(const vbs::RemoteEndpointInfo& wdata) override;
     bool update_matched_writer(const vbs::RemoteEndpointInfo& wdata) override;
     bool delete_matched_writer(const vbs::RemoteEndpointInfo& wdata) override;

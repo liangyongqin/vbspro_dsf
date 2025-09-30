@@ -283,8 +283,7 @@ bool ShmWriter::SendMetaToSingleNTS(const std::shared_ptr<mbuf::Buffer>& mbuf, c
   ReturnCode_t processRet = ReturnCode_t::RETCODE_MEMBUF_OK;
   if ((auto_shm_bigbuffer & MultiModeChannel::SHM) != MultiModeChannel::NONE)  // auto链路不用处理Meta状态
   {
-    processRet = pool_owner_manager_->ProcessStateInMeta(mbuf, it->second.get_user_id(), mbuf::Ope_On_Pending,
-                                                         auto_shm_bigbuffer);
+      processRet = pool_owner_manager_->ProcessStateInMetaTwo(mbuf, it->second.get_user_id(), mbuf::Ope_On_Pending);
   }
   int ret = std::numeric_limits<int>::min();
   if (processRet != ReturnCode_t::RETCODE_MEMBUF_OK) {
@@ -333,8 +332,7 @@ bool ShmWriter::SendMetaToSingleNTS(const std::shared_ptr<mbuf::Buffer>& mbuf, c
                                            << ",queue id:" << it->second.get_queue_id()
                                            << ",queue name:" << it->second.get_queue_name()
                                            << ",send to reader guid: " << it->second.get_guid() << ",return: " << ret);
-    if (!pool_owner_manager_->ProcessStateInMeta(mbuf, it->second.get_user_id(), mbuf::Ope_On_Free,
-                                                 auto_shm_bigbuffer)) {
+    if (!pool_owner_manager_->ProcessStateInMetaTwo(mbuf, it->second.get_user_id(), mbuf::Ope_On_Free)) {
         DSF_LOG_ERROR(DSF_MEMBUF, ReturnCode_t::RETCODE_MEMBUF_SUBBUF_ON_FREE_FAILED,
                       "writer ids:" << get_domain_id() << "," << get_participant_id() << "," << get_entity_id()
                                     << ",queue id:" << it->second.get_queue_id()
@@ -410,10 +408,10 @@ bool ShmWriter::SendToSingleNTS(const std::shared_ptr<mbuf::Buffer>& mbuf, const
                                     << ",send_count:" << mq_state->write_info[it->second.get_index()].send_count);
         return true;
     } else {
-        DSF_LOG_INFO(ShmWriter, "writer ids:" << get_domain_id() << "," << get_participant_id() << ","
-                                              << get_entity_id() << ",queue id:" << it->second.get_queue_id()
-                                              << ",queue name:" << it->second.get_queue_name()
-                                              << ",Enqueue desc:" << msg << " failed,ret:" << ret);
+        DSF_LOG_ERROR(DSF_MEMBUF, ret,
+                      "writer ids:" << get_domain_id() << "," << get_participant_id() << "," << get_entity_id()
+                                    << ",queue id:" << it->second.get_queue_id() << ",queue name:"
+                                    << it->second.get_queue_name() << ",Enqueue desc:" << msg << " failed.");
     }
     return false;
 }
@@ -441,7 +439,8 @@ bool ShmWriter::SendMeta(const std::shared_ptr<mbuf::Buffer>& mbuf, bool is_retr
             } else {
                 shareBufferOwner = std::dynamic_pointer_cast<mbuf::ShareBufferOwner>(mbuf);
                 auto desc = shareBufferOwner->BuildDescFor(it->second.get_user_id());
-                auto now = std::chrono::high_resolution_clock::now();
+                // 使用单调时钟减少系统时间调整对时延统计的影响
+                auto now = std::chrono::steady_clock::now();
                 mbuf::BufferDescriptor buf_desc {
                     desc.GetPoolID(),
                     desc.GetUserID(),
@@ -526,7 +525,7 @@ void ShmWriter::HandleSendRet(ReturnCode_t ret, const MatchedReaderIterator& it,
             DSF_LOG_WARNING(ShmWriter, "writer ids:" << get_domain_id() << "," << get_participant_id() << ","
                                                      << get_entity_id() << ",queue id:" << it->second.get_queue_id()
                                                      << ",queue name:" << it->second.get_queue_name()
-                                                     << ",pid:" << getpid() << ",tid:" << syscall(SYS_gettid) << ",ts:"
+                                                     << ",pid:" << w_pid_ << ",tid:" << syscall(SYS_gettid) << ",ts:"
                                                      << std::chrono::duration_cast<std::chrono::milliseconds>(
                                                             std::chrono::system_clock::now().time_since_epoch())
                                                             .count()
@@ -565,7 +564,7 @@ ReturnCode_t ShmWriter::SendRetry(bool is_retry, const MatchedReaderIterator& it
     if (ret == ReturnCode_t::RETCODE_SHMMQ_SUCCESS) {
         DSF_LOG_DEBUG(ShmWriter, "writer ids:" << get_domain_id() << "," << get_participant_id() << ","
                                                << get_entity_id() << ",queue id:" << it->second.get_queue_id()
-                                               << ",queue name:" << it->second.get_queue_name() << ",pid:" << getpid()
+                                               << ",queue name:" << it->second.get_queue_name() << ",pid:" << w_pid_
                                                << ",tid:" << syscall(SYS_gettid) << ",ts:"
                                                << std::chrono::duration_cast<std::chrono::milliseconds>(
                                                       std::chrono::system_clock::now().time_since_epoch())
@@ -658,7 +657,8 @@ void ShmWriter::writer_statistics(bool writer_success) {
             }
         }
 
-        std::chrono::high_resolution_clock::time_point now = std::chrono::high_resolution_clock::now();
+        // 使用单调时钟减少系统时间调整对时延统计的影响
+        auto now = std::chrono::steady_clock::now();
         std::chrono::microseconds diff;
         if (send_count_ == 0U) {
             prev_time_ = now;

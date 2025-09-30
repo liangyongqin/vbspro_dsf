@@ -187,15 +187,6 @@ class ShmReader : public TransportEntity, public vbsutil::statistics::Statistics
 
     std::atomic<bool> force_kill_;
 
-#ifdef EDDS_METRICS
-    uint64_t last_metric_receive_count_ = 0U;
-    uint64_t metric_receive_count_ = 0U;
-    uint32_t metric_receive_count_diff_ = 0U;
-    float metric_latency_sum_ = 0.0;
-    uint32_t metric_data_size_sum_ = 0U;
-    void CountReaderMetrics(const mbuf::BufferDescriptor& descriptor, uint32_t data_size);
-    GUID_s GetWriterGuid(const mbuf::BufferDescriptor& buf_desc);
-#endif
     const std::string& getTopicName() const override;
 
 #ifdef DSFDDS_STATISTICS
@@ -224,8 +215,18 @@ class ShmReader : public TransportEntity, public vbsutil::statistics::Statistics
     // 1. 不能wait cv在原有的enable变量上，因为一旦一个reader wait会阻塞其他的reader
     // 2. 不能复用原有的enable变量，因为原有的enable是个普通变量，一是可能被内联优化，二是可能有并发竞争问题
     // 所以对于共享队列新增一个表示enable的变量
-    std::atomic_bool shared_queue_enable_;
+    std::atomic_bool shared_queue_enable_{false};
     vbsutil::xmlparser::GUID_t guid_t;
+
+#ifdef EDDS_METRICS
+    uint64_t last_metric_receive_count_ = 0U;
+    uint64_t metric_receive_count_ = 0U;
+    uint32_t metric_receive_count_diff_ = 0U;
+    float metric_latency_sum_ = 0.0;
+    uint32_t metric_data_size_sum_ = 0U;
+    void CountReaderMetrics(const mbuf::BufferDescriptor& descriptor, uint32_t data_size);
+    GUID_s GetWriterGuid(const mbuf::BufferDescriptor& buf_desc);
+#endif
 };
 
 }  // namespace dsfdds

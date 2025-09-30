@@ -239,16 +239,13 @@ BufferPtr DynamicSizeBufferAllocator::AllocateInternal(std::size_t size, std::si
     std::stringstream ss;
     auto info = bufferPool.GetMembufMonitor().StatisticsInfo(bufferPool.GetShareMemHead());
     bufferPool.GetMembufMonitor().PrintTinyBufRefRecord(bufferPool.GetShareMemHead(), ss);
-    if (alignedSize <= info.freeSize && alignedSize <= info.maxConsecutiveFreeSize) {
-        ss << "alloc algorithm failed,";
-    } else {
-        ss << "alloc no free buffer,";
-    }
-    ss << "allocate size:" << size << ",alignedSize:" << alignedSize << ",usedNodesListLen:" << usedNodesListLen
-       << ",freeNodes size:" << freeNodes.size() << ",freeNodeCount:" << freeNodeCount
-       << ",pendingNodeCount:" << pendingNodeCount << ",iterCnt:" << iterCnt << ",allocPosition:" << allocPosition_
-       << ",freePosition:" << freePosition_ << ", pool statistics info:" << info;
-    MembufMonitor::LogEachLine(vbsutil::elog::Log::Kind::Debug, ss);
+    ss << "pool name:" << bufferPool.GetName() << ",id:" << bufferPool.GetID() << ",alloc failed, size:" << size
+       << ",alignedSize:" << alignedSize
+       << ",diff:" << static_cast<int64_t>(alignedSize) - static_cast<int64_t>(info.maxConsecutiveFreeSize)
+       << ",usedNodesListLen:" << usedNodesListLen << ",freeNodes size:" << freeNodes.size()
+       << ",freeNodeCount:" << freeNodeCount << ",pendingNodeCount:" << pendingNodeCount << ",iterCnt:" << iterCnt
+       << ",allocPosition:" << allocPosition_ << ",freePosition:" << freePosition_ << "\npool statistics info:" << info;
+    MembufMonitor::LogEachLine(vbsutil::elog::Log::Kind::Info, ss);
     return nullptr;
 }
 /**
@@ -258,20 +255,6 @@ BufferPtr DynamicSizeBufferAllocator::AllocateInternal(std::size_t size, std::si
  */
 BufferPtr DynamicSizeBufferAllocator::Allocate(std::size_t size) {
     const size_t alignedSize = Align(size, alignAddress_);
-
-    if (alignedSize > bufferPool.GetBufMaxSize()) {
-        DSF_LOG_DEBUG(DynamicSizeBufferAllocator, "pool id:" << bufferPool.GetID() << ",input size:" << size
-                                                             << ",alignedSize:" << alignedSize
-                                                             << " > buffer max size:" << bufferPool.GetBufMaxSize());
-        return nullptr;
-    }
-
-    if (alignedSize > bufferPool.GetPoolSize()) {
-        DSF_LOG_DEBUG(DynamicSizeBufferAllocator, "pool id:" << bufferPool.GetID() << ",input size:" << size
-                                                             << ",alignedSize:" << alignedSize
-                                                             << " > buffer pool size:" << bufferPool.GetPoolSize());
-        return nullptr;
-    }
 
     if (bufferPool.GetConfig().allocateMode == MultiReader) {
         return AllocateInternal<multiReader::BufferNode, multiReader::BufRefRecord>(size, alignedSize);

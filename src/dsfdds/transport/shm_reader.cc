@@ -314,7 +314,8 @@ shmmq::queue_ret_t ShmReader::TakeSampleInternal(mbuf::BufferDescriptor& buf_des
             static_cast<void>(ProcessSampleLost(buf_desc));
             DSF_LOG_DEBUG(ShmReader, "reader ids:" << get_domain_id() << "," << get_participant_id() << ","
                                                    << get_entity_id() << ",queue id:" << msg_queue_->get_queue_id()
-                                                   << ",queue name:" << msg_queue_->get_name() << ",pid:" << getpid()
+                                                   << ",queue name:" << msg_queue_->get_name()
+                                                   << ",pid:" << get_guid().get_pid_from_guid()
                                                    << ",tid:" << syscall(SYS_gettid) << ",ts:"
                                                    << std::chrono::duration_cast<std::chrono::milliseconds>(
                                                           std::chrono::system_clock::now().time_since_epoch())
@@ -326,6 +327,10 @@ shmmq::queue_ret_t ShmReader::TakeSampleInternal(mbuf::BufferDescriptor& buf_des
                 DSF_MEMBUF, ReturnCode_t::RETCODE_MEMBUF_REBUILD_BUFFER_ERR, std::to_string(get_entity_id()),
                 "reader ids:" << get_domain_id() << "," << get_participant_id() << "," << get_entity_id()
                               << ",queue id:" << msg_queue_->get_queue_id() << ",queue name:" << msg_queue_->get_name()
+                              << ",ts:"
+                              << static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                                           std::chrono::high_resolution_clock::now().time_since_epoch())
+                                                           .count())
                               << ",RebuildBuffer desc:" << buf_desc << " failed");
         }
     } else {

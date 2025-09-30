@@ -17,12 +17,14 @@
 #include "membuf/MembufMonitor.h"
 #include <vector>
 #include <algorithm>
+#include <limits>
 #include "membuf/BufferPoolUserManager.h"
 #include "BufRefRecord.h"
 #include "BufferNode.h"
 #include "multi_reader/BufRefRecord.h"
 #include "multi_reader/BufferNode.h"
 #include "DsfLog.hpp"
+#include "DynamicSizeBufferAllocator.h"
 
 namespace mbuf {
 
@@ -67,11 +69,8 @@ size_t GetBufferNodeSize(const BufferNodeType* headPtr, size_t index) {
 }  // namespace
 
 void MembufMonitor::LogEachLine(int log_level, std::stringstream& ss) {
-    // 将 stringstream 转换为 string
-    std::string fullContent = ss.str();
-
     // 使用 istringstream 按行读取
-    std::istringstream lineStream(fullContent);
+    std::istringstream lineStream(ss.str());
     std::string line;
 
     while (std::getline(lineStream, line)) {
@@ -188,10 +187,12 @@ void mbuf::MembufMonitor::PrintTinyBufRefRecordInternal(const void* shareMemPtr,
     for (uint16_t i = 0; i < max_ref_count; i++) {
         ostream << bufRefRecord->GetUserPid(i) << ",";
     }
+    ostream << "\n";
     ostream << "UserStates:";
     for (uint16_t i = 0; i < max_ref_count; i++) {
         ostream << bufRefRecord->GetRefState(i) << ",";
     }
+    ostream << "\n";
 }
 
 void mbuf::MembufMonitor::PrintBufferNode(const void* shareMemPtr, std::ostream& ostream, uint64_t offset) const {
@@ -277,6 +278,58 @@ bool mbuf::MembufMonitor::ParseDumpMemBuf(std::istream& istream, std::ostream& o
     return true;
 }
 
+namespace {
+template <typename BufferNodeType>
+uint64_t GetMaxFreeSize(const BufferPool& pool, std::vector<const BufferNodeType*>& nodes) {
+    auto dataStartOffset = pool.GetDataStartOffset();
+    auto alignedDataStartOffset = DynamicSizeBufferAllocator::Align(dataStartOffset, 64U);
+    auto poolLength = pool.GetPoolSize() & (~64U + 1U);
+
+    // 如果没有using的buffer,说明全部是free,返回pool的length-startOffset
+    if (nodes.empty()) {
+        DSF_LOG_DEBUG(MembufMonitor, "poolLength:" << poolLength << ",alignedDataStartOffset:" << alignedDataStartOffset
+                                                   << ",diff:" << poolLength - alignedDataStartOffset);
+        return poolLength - alignedDataStartOffset;
+    }
+
+    // 按offset排序（因为不存在重叠，所以排序后是有序的）
+    std::sort(nodes.begin(), nodes.end(),
+              [](const BufferNodeType*& a, const BufferNodeType*& b) { return a->GetOffset() < b->GetOffset(); });
+
+    uint64_t maxFreeSize = 0;
+
+    // 检查从startOffset开始到第一个buffer之间的空闲空间
+    if (nodes[0]->GetOffset() > alignedDataStartOffset) {
+        maxFreeSize = nodes[0]->GetOffset() - alignedDataStartOffset;
+        DSF_LOG_DEBUG(MembufMonitor, "head free size:" << maxFreeSize << ",first node offset:" << nodes[0]->GetOffset()
+                                                       << ",alignedDataStartOffset:" << alignedDataStartOffset);
+    }
+
+    // 检查相邻buffer之间的空闲空间
+    for (size_t i = 0; i < nodes.size() - 1; i++) {
+        auto currentEnd = nodes[i]->GetOffset() + nodes[i]->GetSize();
+        auto nextStart = nodes[i + 1]->GetOffset();
+
+        // 因为不存在重叠，所以 currentEnd <= nextStart
+        auto freeSize = nextStart - currentEnd;
+        maxFreeSize = std::max(maxFreeSize, freeSize);
+        DSF_LOG_DEBUG(MembufMonitor, "middle free size:" << maxFreeSize << ",nextStart:" << nextStart
+                                                         << ",currentEnd:" << currentEnd << ",free size:" << freeSize);
+    }
+
+    // 检查最后一个buffer到内存末尾的空闲空间
+    auto lastEnd = nodes.back()->GetOffset() + nodes.back()->GetSize();
+    if (lastEnd < poolLength) {
+        auto freeSize = poolLength - lastEnd;
+        maxFreeSize = std::max(maxFreeSize, freeSize);
+        DSF_LOG_DEBUG(MembufMonitor, "last free size:" << maxFreeSize << ",poolLength:" << poolLength
+                                                       << ",lastEnd:" << lastEnd << ",free size:" << freeSize);
+    }
+    DSF_LOG_DEBUG(MembufMonitor, "result free size:" << maxFreeSize);
+    return maxFreeSize;
+}
+}  // namespace
+
 MembufStatisticsInfo MembufMonitor::StatisticsInfo(const void* shareMemPtr) const {
     if (allocateMode == MultiReader) {
         return StatisticsInfoInternal<multiReader::BufferNode, multiReader::BufRefRecord>(shareMemPtr,
@@ -288,7 +341,7 @@ MembufStatisticsInfo MembufMonitor::StatisticsInfo(const void* shareMemPtr) cons
 template <typename BufferNodeType, typename BufRefRecordType>
 MembufStatisticsInfo MembufMonitor::StatisticsInfoInternal(const void* shareMemPtr, uint16_t max_ref_count) const {
     if (!shareMemPtr) {
-        DSF_LOG_ERROR(DSF_MEMBUF, ReturnCode_t::RETCODE_MEMBUF_BAD_PARAMETER, "shareMemPtr nullptr");
+        DSF_LOG_WARNING(DSF_MEMBUF, "shareMemPtr nullptr");
         return {};
     }
 
@@ -306,34 +359,28 @@ MembufStatisticsInfo MembufMonitor::StatisticsInfoInternal(const void* shareMemP
     statisticsInfo.usedPoolSize = bufRefRecord->GetUsedPoolSize();
     statisticsInfo.usedBufCount = bufRefRecord->GetUsedBufCount();
 
-    uint64_t totalFreeSize = 0;
     size_t bufCount = bufRefRecord->GetBufCount();
+    BufPoolCfg config {const_cast<void*>(shareMemPtr),
+                       bufRefRecord->GetPoolSize(),
+                       bufCount,
+                       std::numeric_limits<size_t>::max(),
+                       64U,
+                       0U,
+                       Normal,
+                       Dynamic};
+    BufferPool pool {config, 0, false, "monitor"};
+    std::vector<const BufferNodeType*> nonFreeBufferNodes;
     for (size_t j = 0; j < bufCount; j++) {
         auto bufNodeHeader = reinterpret_cast<const uint8_t*>(headPtr);
         bufNodeHeader = bufNodeHeader + sizeof(BufferNodeType) * j;
         auto* bufferNode = reinterpret_cast<const BufferNodeType*>(bufNodeHeader);
         if (bufferNode->IsFree()) {
-            // Check for consecutive nodes with the same offset.
-            auto next_it = j + 1;
-            while (next_it < bufCount &&
-                   GetBufferNodeOffset<BufferNodeType>(headPtr, next_it) ==
-                       GetBufferNodeOffset<BufferNodeType>(headPtr, j) &&
-                   IsBufferNodeFree(headPtr, next_it)) {
-                j = next_it;
-                ++next_it;
-                ++statisticsInfo.freeCount;
-            }
-            // Add the length of the final free node with the same offset.
-            if (IsBufferNodeFree(headPtr, j)) {
-                totalFreeSize += GetBufferNodeSize(headPtr, j);
-                // 更新最大连续free的size
-                statisticsInfo.maxConsecutiveFreeSize = std::max(statisticsInfo.maxConsecutiveFreeSize, totalFreeSize);
-            }
             ++statisticsInfo.freeCount;
         } else {
             ++statisticsInfo.usedCount;
             statisticsInfo.usedSize += bufferNode->GetSize();
-            totalFreeSize = 0;
+            // 入队非Free的node
+            nonFreeBufferNodes.push_back(bufferNode);
             // 统计每个reader的处于pending using的总个数
             for (size_t i = 0U; i < MAX_REF_COUNT; i++) {
                 auto state = bufferNode->QueryState(i);
@@ -345,6 +392,9 @@ MembufStatisticsInfo MembufMonitor::StatisticsInfoInternal(const void* shareMemP
             }
         }
     }
+
+    // 统计最大的连续Free的size
+    statisticsInfo.maxConsecutiveFreeSize = GetMaxFreeSize<BufferNodeType>(pool, nonFreeBufferNodes);
 
     // 因为只有分配出去的buffer node GetSize才能获取到准确值，所以这里freeSize使用总量减去usedSize,还需要去除管理结构占据的size
     uint64_t extra_size =
@@ -358,7 +408,7 @@ void MembufMonitor::PrintStatisticsInfo(const void* shareMemPtr, std::ostream& o
 
     const MembufStatisticsInfo& info = StatisticsInfo(shareMemPtr);
     if (info.totalSize == 0) {
-        DSF_LOG_ERROR(DSF_MEMBUF, ReturnCode_t::RETCODE_MEMBUF_BAD_PARAMETER, "info.totalSize == 0");
+        DSF_LOG_WARNING(DSF_MEMBUF, "info.totalSize == 0");
         return;
     }
     ostream << "StatisticsInfo: " << std::endl;

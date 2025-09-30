@@ -58,7 +58,7 @@ struct PoolParam : BufPoolCfg {
 };
 
 struct BufferPool {
-    explicit BufferPool(const BufPoolCfg& config, int fd, bool isCreated = true);
+    explicit BufferPool(const BufPoolCfg& config, int fd, bool isCreated = true, std::string name = "");
     void* GetBufferNode(BufferNodeOffset) const;
 
     PoolID GetID() const { return config.poolId; }
@@ -81,6 +81,7 @@ struct BufferPool {
     void GetAllBufferNodeState(std::ostream& ostream) const;
     void GetStatisticsInfo(std::ostream& ostream) const;
     const MembufMonitor& GetMembufMonitor() const;
+    std::string GetName() const;
 
     bool IsAllUserNotUsing() const;
     bool IsAllUserFree() const;
@@ -93,6 +94,7 @@ struct BufferPool {
     BufPoolCfg config;
     int fd;
     MembufMonitor monitor;
+    std::string name;
 };
 
 static_assert(std::is_standard_layout<BufferPool>::value, "BufferNode must be a trivial type");

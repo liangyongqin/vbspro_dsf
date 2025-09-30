@@ -28,8 +28,6 @@
 namespace li {
 namespace dsfdds {
 
-#define AUTHENTICATION_FAILED 29
-
 enum class MultiModeChannel : uint32_t { NONE = 0, AUTO = 1 << 0, SHM = 1 << 1, BIGBUFFER = 1 << 2 };
 
 constexpr MultiModeChannel operator|(MultiModeChannel a, MultiModeChannel b) {
@@ -119,7 +117,6 @@ class ReturnCode_t {
         RETCODE_PUBSUB_CHANGE_NON_SER_MBUF_IS_EMPTY,                     // 0x0364302d
         RETCODE_PUBSUB_TAKE_SAMPLE_FAILED,                               // 0x0364302e
         RETCODE_PUBSUB_GET_REBUILD_BUFFER_FAILED,                        // 0x0364302f
-        RETCODE_PUBSUB_SEND_MBUF_FAILED,                                 // 0x03643030
 
         // discovery code
         RETCODE_DISCOVERY_OK = RETCODE_PUBSUB_OK,              // 0
@@ -223,6 +220,7 @@ class ReturnCode_t {
         RETCODE_MEMBUF_SHM_BUFFER_CLOSE_FAILED,             // 0x03673321
         RETCODE_MEMBUF_PTHREAD_MUTEX_INIT_FAILED,           // 0x03673322
         RETCODE_MEMBUF_ELEM_IS_NULL,                        // 0x03673323
+        RETCODE_MEMBUF_NO_MATCHED_SUB_BUFFER_POOL,          // 0x03673324
 
         // discovery service code
         RETCODE_DS_OK = RETCODE_PUBSUB_OK,      // 0
@@ -247,6 +245,7 @@ class ReturnCode_t {
         RETCODE_DS_GET_ENTITY_RETURN_NULLPTR,   // 0x03683413
         RETCODE_DS_VERSION_ERROR,               // 0x03683414
         RETCODE_DS_RECEIVE_PAYLOAD_TYPE_ERROR,  // 0x03683415
+        RETCODE_DS_QUERY_QUEUE_ERROR,           // 0x03683416
     };
 
     ReturnCode_t() : value_(RETCODE_PUBSUB_OK) {}

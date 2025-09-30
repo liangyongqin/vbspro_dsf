@@ -123,12 +123,16 @@ bool BufferPoolOwnerManager::IsMultiReader() const {
 }
 
 ReturnCode_t BufferPoolOwnerManager::ProcessStateInMeta(const BufferPtr& buffer, UserID userId,
-                                                        StateOperator stateOperator,
-                                                        li::dsfdds::MultiModeChannel auto_shm_bigbuffer) {
-  std::lock_guard<std::mutex> lk(mtxPoolOwners);
-  return poolOwners.back()->ProcessStateInMeta(buffer, userId, stateOperator, auto_shm_bigbuffer);
+                                                        StateOperator stateOperator) {
+    std::lock_guard<std::mutex> lk(mtxPoolOwners);
+    return poolOwners.back()->ProcessStateInMeta(buffer, userId, stateOperator);
 }
 
+ReturnCode_t BufferPoolOwnerManager::ProcessStateInMetaTwo(const BufferPtr& buffer, UserID userId,
+                                                           StateOperator stateOperator) {
+    std::lock_guard<std::mutex> lk(mtxPoolOwners);
+    return poolOwners.back()->ProcessStateInMetaTwo(buffer, userId, stateOperator, poolOwners);
+}
 BufferPtr BufferPoolOwnerManager::AllocBuffer(std::size_t size, int64_t& poolID) {
     ++allocCount;
     std::lock_guard<std::mutex> lk(mtxPoolOwners);

@@ -84,6 +84,7 @@ class ReaderProxy : public EntityProxy {
           index_(rp.index_) {}
     //  在peer成功后设置这个值
     bool CheckSetQueueParam(uint32_t queue_id) const;
+    inline bool query_msg_queue(uint32_t queue_id) { return shmmq::ShmmqManager::QueryQueueExists(queue_id); }
     inline bool set_msg_queue(uint32_t queue_id, ReliabilityQosPolicyKind remote_queue_mode) {
         bool ret = CheckSetQueueParam(queue_id);
         if (!ret) {
@@ -126,8 +127,8 @@ class ReaderProxy : public EntityProxy {
                          << " queue_size = " << attr.queue_size);
         auto msg_queue = shmmq::ShmmqManager::GetMQ(queue_id, attr);
         if (msg_queue == nullptr) {
-            DSF_LOG_ERROR(DSF_PUBSUB, ReturnCode_t::RETCODE_PUBSUB_GET_MQ_ERR,
-                          "open writer queue: ShmmqManager::GetMQ with id " << queue_id << " return nullptr")
+            DSF_LOG_WARNING(DSF_PUBSUB,
+                            "open writer queue: ShmmqManager::GetMQ with id " << queue_id << " return nullptr")
             return false;
         }
         msg_queue_ = std::move(msg_queue);
@@ -140,7 +141,6 @@ class ReaderProxy : public EntityProxy {
     ReliabilityQosPolicyKind get_queue_mode() const { return queue_mode_; }
     uint64_t get_user_id() const { return user_id_; }
     void set_user_id(const uint64_t id) { user_id_ = id; }
-
     void add_sequence_number() { ++sequence_number; }
     SequenceNumber_t& get_sequence_number() { return sequence_number; }
     vbsutil::xmlparser::GUID_t get_vbs_guid() const { return evbs_guid_; }

@@ -52,9 +52,6 @@ void DSFReader::disable() {
     dsfReaderImpl->disable();
 }
 
-void DSFReader::set_trust_remote_endpoint(const GUID_t& wguid) {
-  return (VbsDiscoveryEndpoint::GetInstance()->ReaderAddPeerId(get_domain_id(), guid(), wguid));
-}
 bool DSFReader::add_matched_writer(const vbs::RemoteEndpointInfo& wdata) {
     return (VbsDiscoveryEndpoint::GetInstance()->ProcessReaderWriterMatch(get_domain_id(), guid(), wdata));
 }

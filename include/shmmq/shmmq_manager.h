@@ -85,6 +85,15 @@ class ShmmqManager {
    */
     static void CloseShmHeap();
 
+    /**
+   * @brief Check if the queue exists
+   * @details  if MessageQueue with same queue size already created，reuse it,
+   * otherwise new a MessageQueue.
+   * @param queue_id [in] queue id of MessageQueue want to query.
+   * @return true: exist，false: not exist.
+   */
+  static bool QueryQueueExists(uint32_t queue_id);
+
  public:
     static std::vector<signal_info> vec_event;
     static std::vector<std::shared_ptr<struct parse_type>> vec_type;

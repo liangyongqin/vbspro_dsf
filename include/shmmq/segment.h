@@ -206,7 +206,6 @@ class QueueSegment {
     ~QueueSegment();
 
     queue_ret_t InitSegment(const ConfigStruct& config);
-    void AddPeerId(const uint32_t peer_id);
 
     queue_ret_t WaitMessage(uint32_t timeout_ms);
     queue_ret_t WriteNoBlock(const mbuf::BufferDescriptor& desc);
@@ -227,6 +226,7 @@ class QueueSegment {
     const ConfigStruct GetConfig() const { return config_; }
     SegmentStruct* GetSegmentInfo() const { return segment_; }
     uint32_t Getsize() const { return config_.queue_size; }
+    static std::unique_ptr<struct parse_type> unique_type;
 
  private:
     void ShmInit(void** shm_ptr);

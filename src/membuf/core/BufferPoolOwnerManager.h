@@ -54,9 +54,8 @@ class BufferPoolOwnerManager {
     bool UnRegisterUser(UserID) const;
     bool OnPeerCrash(PID);
     BufferPtr AllocBuffer(std::size_t size, int64_t& poolID);
-    ReturnCode_t ProcessStateInMeta(
-        const BufferPtr& buffer, UserID userId, StateOperator stateOperator,
-        li::dsfdds::MultiModeChannel auto_shm_bigbuffer = li::dsfdds::MultiModeChannel::NONE);
+    ReturnCode_t ProcessStateInMeta(const BufferPtr& buffer, UserID userId, StateOperator stateOperator);
+    ReturnCode_t ProcessStateInMetaTwo(const BufferPtr& buffer, UserID userId, StateOperator stateOperator);
     bool IsMultiReader() const;
     void SetExpend(bool expand);
     PoolID GetID() const;

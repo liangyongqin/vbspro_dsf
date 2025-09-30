@@ -130,22 +130,6 @@ void ShmUniMem::ShmClose(const char* name) {
     DSF_LOG_DEBUG(shmmq, "ShmClose name is " << str_name);
 }
 
-void ShmUniMem::ShmAddPeerId(const char* name, const uint32_t peer_id) {
-    uint32_t uuid = 0;
-    int fd = -1;
-    auto it = memory_name_map_.find(name);
-    if (it == memory_name_map_.end()) {
-        DSF_LOG_ERROR(shmmq, vbsutil::elog::decToHex(queue_ret_t::RETCODE_SHMMQ_ERROR)
-                                 << " " << "find in memory_name_map_ failed" << ".queue_name:" << name
-                                 << ",peer_id:" << peer_id);
-    } else {
-        fd = it->second;
-    }
-    int ret = shm_buf_add_peer_pid(fd, peer_id, &uuid);
-    DSF_LOG_INFO(shmmq, "Shmmq AddPeerId " << ((ret == 0) ? "success" : "false") << ",queue_name:" << name
-                                           << ",peer_id:" << peer_id << ",return uuid:" << uuid);
-}
-
 int32_t ShmUniMem::shmGetDevFd() {
     return shm_heap_fd();
 }
@@ -154,14 +138,10 @@ void* ShmUniMem::ShmOpen(uint32_t queueId) {
     int fd = -1;
     int ret = shm_buf_open_with_uuid(queueId, &fd);
     if (ret < 0 || fd < 0) {
-        DSF_LOG_ERROR(DSF_SHMMQ, li::dsfdds::ReturnCode_t::RETCODE_MEMBUF_SHM_OPEN_ERR,
-                      "open queue error,ret:" << ret << ",queue id:" << queueId << ",fd:" << fd);
+        DSF_LOG_WARNING(DSF_SHMMQ, "open queue error,ret:" << ret << ",queue id:" << queueId << ",fd:" << fd);
         return nullptr;
     }
-    if (ret == AUTHENTICATION_FAILED) {
-        DSF_LOG_INFO(ShmUniMem,
-                     "open queue authentication failed,ret:" << ret << ",queue id:" << queueId << ",fd:" << fd);
-    }
+
     auto* mapAddress = shm_reader_mmap(fd);
     if (mapAddress != nullptr) {
         static_cast<void>(memory_fd_map_.insert(std::make_pair(queueId, fd)));

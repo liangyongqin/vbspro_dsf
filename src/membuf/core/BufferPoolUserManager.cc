@@ -29,7 +29,7 @@
 #include "ScaleAlgo.h"
 
 namespace mbuf {
-BufferPoolUserManager::BufferPoolUserManager() {}
+BufferPoolUserManager::BufferPoolUserManager(std::string queue_name) : relatedQueueName(std::move(queue_name)) {}
 
 void BufferPoolUserManager::RegisterBufferPool(const BufferPool& pool) {
     std::lock_guard<std::mutex> lk(mtxBufferPoolMap);
@@ -39,16 +39,14 @@ void BufferPoolUserManager::RegisterBufferPool(const BufferPool& pool) {
 PoolParam BufferPoolUserManager::OpenPoolShm(const PoolID id) {
     PoolParam param {false, id};
     const int ret = shm_buf_open_with_uuid(id, &param.fd);
-    if (ret < 0) { // 可能返回29 (ESPIPE, 不拦截ESPIPE)
-        DSF_LOG_ERROR_T(DSF_MEMBUF, ReturnCode_t::RETCODE_MEMBUF_SHM_OPEN_ERR,
-                        "open buffer pool error,ret:" << ret << ",pool id:" << id << ",fd:" << param.fd);
+    if (ret != 0) {
+        DSF_LOG_ERROR(DSF_MEMBUF, ReturnCode_t::RETCODE_MEMBUF_SHM_OPEN_ERR,
+                      "open buffer pool error,ret:" << ret << ",pool id:" << id << ",fd:" << param.fd
+                                                    << ",relatedQueueName:" << relatedQueueName);
         param.valid = false;
         return param;
     }
-    if (ret == AUTHENTICATION_FAILED) {
-        DSF_LOG_INFO(DSF_MEMBUF,
-                     "open buffer pool authentication failed,ret:" << ret << ",pool id:" << id << ",fd:" << param.fd);
-    }
+
     param.shareMemPtr = shm_reader_mmap(param.fd);
     if (param.shareMemPtr) {
         param.allocateMode = *reinterpret_cast<AllocateMode*>(param.shareMemPtr);
@@ -65,8 +63,9 @@ PoolParam BufferPoolUserManager::OpenPoolShm(const PoolID id) {
         }
         param.valid = true;
     } else {
-        DSF_LOG_ERROR(DSF_MEMBUF, ReturnCode_t::RETCODE_MEMBUF_SHM_MMAP_ERR,
-                      "param.shareMemPtr is nullptr:" << param.shareMemPtr);
+        DSF_LOG_ERROR(
+            DSF_MEMBUF, ReturnCode_t::RETCODE_MEMBUF_SHM_MMAP_ERR,
+            "pool mmap failed,name:" << relatedQueueName << ",pool id:" << id << ",ret:" << param.shareMemPtr);
         param.valid = false;
     }
     return param;
@@ -80,8 +79,9 @@ BufferPtr BufferPoolUserManager::RebuildBufferInternal(const BufferDesc& desc, B
     auto pool_id = desc.GetPoolID();
     if (!bufferNode->OnUsing(desc.GetUserID())) {
         DSF_LOG_ERROR(DSF_MEMBUF, ReturnCode_t::RETCODE_MEMBUF_REBUILD_BUFFER_ON_USING_ERR,
-                      "buffer node ptr:" << &bufferNode << ",pool id:" << pool_id << ",user id:" << desc.GetUserID()
-                                         << ",on using failed");
+                      "buffer node offset:" << bufferNode->GetOffset() << ",pool id:" << pool_id
+                                            << ",name:" << relatedQueueName << ",user id:" << desc.GetUserID()
+                                            << ",desc recycle num:" << desc.GetRecycleNums() << ",on using failed");
         std::stringstream ss;
         ss << "buffer node ptr:" << &bufferNode << ",pool id:" << pool_id
            << ",refState:" << bufferNode->GetState(desc.GetUserID()) << ",offset:" << bufferNode->GetOffset()
@@ -96,11 +96,11 @@ BufferPtr BufferPoolUserManager::RebuildBufferInternal(const BufferDesc& desc, B
     }
 
     if (!desc.IsValid(bufferNode->GetRecycleNums())) {
-        DSF_LOG_WARNING(BufferPoolUserManager,
-                        "IsValid failed! pool id:"
-                            << pool_id << " ,buffer node bufferNodeRecycleNums:" << bufferNode->GetRecycleNums()
-                            << ",desc recycle num:" << desc.GetRecycleNums()
-                            << ",ret code:" << ReturnCode_t::RETCODE_MEMBUF_REBUILD_BUFFER_RECYCLE_NUM_INVALID);
+        DSF_LOG_WARNING(BufferPoolUserManager, "RecycleNum IsValid failed! address:"
+                                                   << &bufferNode << ",offset:" << bufferNode->GetOffset()
+                                                   << ",pool id:" << pool_id << ",name:" << relatedQueueName
+                                                   << ",bufferNodeRecycleNums:" << bufferNode->GetRecycleNums()
+                                                   << ",desc recycle num:" << desc.GetRecycleNums());
         auto ret = bufferNode->OnRevertToPending(desc.GetUserID());
         if (reinterpret_cast<BufRefRecordType*>(bufferPool->GetRefRecord())->GetEnableDfx() ==
             MembufDfxLevel::MonitorLevel2) {
@@ -126,8 +126,8 @@ BufferPtr BufferPoolUserManager::RebuildBuffer(const BufferDesc& desc) {
   std::lock_guard<std::mutex> lk(mtxBufferPoolMap);
   const auto bufferPool = OpenPoolNTS(desc.GetPoolID());
   if (!bufferPool) {
-      DSF_LOG_ERROR_KEY_T(DSF_MEMBUF, ReturnCode_t::RETCODE_MEMBUF_OPEN_POOL_ERR, std::to_string(desc.GetUserID()),
-                          "open buf desc:" << desc << " bufferPool is nullptr:");
+      DSF_LOG_ERROR(DSF_MEMBUF, ReturnCode_t::RETCODE_MEMBUF_OPEN_POOL_ERR,
+                    "open buf desc:" << desc << " bufferPool is nullptr:");
       return nullptr;
   }
   if (bufferPool->GetConfig().allocateMode == MultiReader) {
@@ -206,12 +206,14 @@ bool BufferPoolUserManager::FreePool(const PoolID poolId, bool& stillOpen) {
     auto iter = bufferPoolMap.find(poolId);
     if (iter == bufferPoolMap.end()) {
         // 如果该pool不是该reader打开的会进入这里，属于正常逻辑
-        DSF_LOG_DEBUG(BufferPoolUserManager, "pool id:" << poolId << " not in bufferPoolMap");
+        DSF_LOG_DEBUG(BufferPoolUserManager,
+                      "pool id:" << poolId << ",name:" << relatedQueueName << " not in bufferPoolMap");
         return false;
     }
 
     if (iter->second.GetFd() < 0) {
-        DSF_LOG_WARNING(BufferPoolUserManager, "pool id:" << poolId << " fd:" << iter->second.GetFd() << " < 0");
+        DSF_LOG_WARNING(BufferPoolUserManager, "pool id:" << poolId << ",name:" << relatedQueueName
+                                                          << " fd:" << iter->second.GetFd() << " < 0");
         stillOpen = false;
         return false;
     }
@@ -220,18 +222,21 @@ bool BufferPoolUserManager::FreePool(const PoolID poolId, bool& stillOpen) {
         const int unmapRet = shm_unmap(iter->second.GetConfig().shareMemPtr, iter->second.GetConfig().poolSize);
         if (unmapRet < 0) {
             DSF_LOG_ERROR(DSF_MEMBUF, ReturnCode_t::RETCODE_MEMBUF_SHM_UNMAP_ERR,
-                          "pool id:" << poolId << " ptr:" << iter->second.GetConfig().shareMemPtr
+                          "pool id:" << poolId << ",name:" << relatedQueueName
+                                     << " ptr:" << iter->second.GetConfig().shareMemPtr
                                      << " pool size:" << iter->second.GetConfig().poolSize
                                      << " fd:" << iter->second.GetFd() << " unmap ret:" << unmapRet);
         }
         const int closeRet = shm_buf_close(iter->second.GetFd());
         if (closeRet < 0) {
             DSF_LOG_ERROR(DSF_MEMBUF, ReturnCode_t::RETCODE_MEMBUF_SHM_BUFFER_CLOSE_FAILED,
-                          "pool id:" << poolId << " ptr:" << iter->second.GetConfig().shareMemPtr
+                          "pool id:" << poolId << ",name:" << relatedQueueName
+                                     << " ptr:" << iter->second.GetConfig().shareMemPtr
                                      << " pool size:" << iter->second.GetConfig().poolSize
                                      << " fd:" << iter->second.GetFd() << " close ret:" << closeRet);
         }
-        DSF_LOG_INFO(BufferPoolUserManager, "pool id:" << poolId << " ptr:" << iter->second.GetConfig().shareMemPtr
+        DSF_LOG_INFO(BufferPoolUserManager, "pool id:" << poolId << ",name:" << relatedQueueName
+                                                       << " ptr:" << iter->second.GetConfig().shareMemPtr
                                                        << " pool size:" << iter->second.GetConfig().poolSize
                                                        << " fd:" << iter->second.GetFd() << " unmap ret:" << unmapRet
                                                        << " close ret:" << closeRet);
@@ -253,7 +258,7 @@ bool BufferPoolUserManager::DumpMembuf(PoolID id, void** buf, size_t& len) {
     const auto bufferPool = OpenPool(id);
     if (!bufferPool) {
         DSF_LOG_ERROR(DSF_MEMBUF, ReturnCode_t::RETCODE_MEMBUF_OPEN_POOL_ERR,
-                      "open buffer pool id:" << id << " bufferPool is nullptr:");
+                      "open buffer pool id:" << id << ",name:" << relatedQueueName << " bufferPool is nullptr:");
         return false;
     }
     *buf = bufferPool->GetShareMemHead();
@@ -272,12 +277,13 @@ BufferPool* BufferPoolUserManager::OpenPoolNTS(PoolID id) {
         return &(it.first->second);
       } else {
           DSF_LOG_ERROR(DSF_MEMBUF, ReturnCode_t::RETCODE_MEMBUF_EMPLACE_POOL_ERR,
-                        "emplace pool id" << id << " failed!");
+                        "emplace pool id" << id << ",name:" << relatedQueueName << " failed!");
           return nullptr;
       }
     } else {
-        DSF_LOG_ERROR_T(DSF_MEMBUF, ReturnCode_t::RETCODE_MEMBUF_SHM_MMAP_ERR,
-                        "shm_reader_mmap failed!,uuid:" << id << ",can not open unimem!");
+        DSF_LOG_ERROR_T(
+            DSF_MEMBUF, ReturnCode_t::RETCODE_MEMBUF_SHM_MMAP_ERR,
+            "shm_reader_mmap failed!,uuid:" << id << ",name:" << relatedQueueName << ",can not open unimem!");
         return nullptr;
     }
   } else {

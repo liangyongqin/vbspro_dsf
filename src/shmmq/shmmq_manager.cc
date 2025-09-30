@@ -105,8 +105,7 @@ std::shared_ptr<MessageQueue> ShmmqManager::GetMQ(uint32_t queue_id, const Queue
             if (msg_queue_share != nullptr) {
                 auto init_ret = msg_queue_share->Init();
                 if (init_ret != queue_ret_t::RETCODE_SHMMQ_SUCCESS) {
-                    DSF_LOG_ERROR(DSF_SHMMQ, init_ret(),
-                                  "MessageQueue init failed, queue id: " << queue_id << ",attr:" << attr);
+                    DSF_LOG_WARNING(DSF_SHMMQ, "MessageQueue init failed, queue id: " << queue_id << ",attr:" << attr);
                     return nullptr;
                 }
                 std::weak_ptr<MessageQueue> msg_queue_weak(msg_queue_share);
@@ -146,6 +145,17 @@ std::shared_ptr<MessageQueue> ShmmqManager::GetMQ(uint32_t queue_id, const Queue
             return nullptr;
         }
     }
+}
+
+bool ShmmqManager::QueryQueueExists(uint32_t queue_id) {
+    if (queue_id == 0) {
+      return false;
+    }
+    int ret = shm_heap_query(QUERY_BY_UUID, static_cast<void*>(&queue_id), nullptr);
+    if (ret == -EINVAL) {
+      return false;
+    }
+    return true;
 }
 
 void ShmmqManager::DeleteMQ(const std::string& name) {
@@ -267,7 +277,7 @@ std::vector<signal_info> ShmmqManager::WaitSignal(const uint32_t& timeout_ms) {
         int ret = shm_heap_query(query_type, &process_id, buf_parser);
         if (0 != ret) {
             DSF_LOG_ERROR(DSF_SHMMQ, queue_ret_t::RETCODE_SHMMQ_HEAP_QUERY_ERR,
-                          "shm_heap_query error, error is " << strerror(errno));
+                          "shm_heap_query error, ret: " << ret << ",error is " << strerror(ret));
             return vec_event;
         }
         int wait_fd = shm::ShmUniMem::shmGetDevFd();

@@ -33,7 +33,6 @@ class ShmImp {
  public:
     virtual void* ShmOpen(const char* name) = 0;
     virtual void* ShmCreate(const char* name, int32_t size, bool authentication = false) = 0;
-    virtual void ShmAddPeerId(const char* name, const uint32_t peer_id) = 0;
     virtual void* ShmMMap(const int& size, const int& fd) = 0;
     virtual void ShmUnMap(void* shm_ptr, int32_t size) = 0;
     virtual void ShmClose(const char* name) = 0;
@@ -49,7 +48,6 @@ class ShmUniMem : public ShmImp {
  public:
     void* ShmOpen(const char* name) override;
     void* ShmCreate(const char* name, int32_t size, bool authentication = false) override;
-    void ShmAddPeerId(const char* name, const uint32_t peer_id) override;
     void ShmUnMap(void* shm_ptr, int32_t size) override;
     void ShmClose(const char* name) override;
     void* ShmMMap(const int& size, const int& fd) override;

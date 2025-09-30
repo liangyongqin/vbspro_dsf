@@ -25,7 +25,7 @@
 namespace mbuf {
 struct BufferPoolUserManager {
     friend class MembufMonitor;
-    BufferPoolUserManager();
+    BufferPoolUserManager(std::string queue_name = "");
     BufferPoolUserManager(const BufferPoolUserManager& other) = delete;
     BufferPoolUserManager& operator=(const BufferPoolUserManager& other) = delete;
     BufferPoolUserManager(BufferPoolUserManager&& other) noexcept = delete;
@@ -51,7 +51,7 @@ struct BufferPoolUserManager {
     RecoverMode GetRecoverMode() const { return this->recoverMode; }
 
  private:
-    static PoolParam OpenPoolShm(PoolID id);
+    PoolParam OpenPoolShm(PoolID id);
     bool IsPoolFree(PoolID) const;
     // just for membuf monitor
     bool DumpMembuf(PoolID id, void** buf, size_t& len);
@@ -68,6 +68,7 @@ struct BufferPoolUserManager {
     RecoverMode recoverMode = RecoverMode::Normal;
     bool IsPoolNotUsing(PoolID) const;
     bool PoolCanBeFreed(PoolMapIterator poolMapIterator) const;
+    std::string relatedQueueName;
 };
 }  // namespace mbuf
 #endif  // MEMBUF_INC_BUFFER_POOL_USER_MANAGER_H

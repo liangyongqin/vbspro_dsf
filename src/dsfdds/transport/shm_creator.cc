@@ -167,11 +167,12 @@ std::unique_ptr<mbuf::BufferPoolOwnerManager> ShmCreator::CreateBufferPool(const
                                                   << ",create mbuf pool with name:" << mbuf_name << " failed!");
         return nullptr;
     }
-    DSF_LOG_INFO(ShmCreator, "writer ids:" << domain_id << "," << participant_id << "," << entity_id
-                                           << ",create mbuf pool success,name:" << mbuf_name
-                                           << ",pool size:" << buf_pool_size << ",buf count:" << buf_max_num
-                                           << ",align address:" << alignAddress << ",recover mode:" << recoverMode
-                                           << ",allocateMode:" << allocateMode);
+    DSF_LOG_INFO(ShmCreator,
+                 "writer ids:" << domain_id << "," << participant_id << "," << entity_id
+                               << ",create mbuf pool success,name:" << mbuf_name
+                               << ",id:" << (poolManager->GetPoolIds().empty() ? 0U : poolManager->GetPoolIds().back())
+                               << ",size:" << buf_pool_size << ",bufCnt:" << buf_max_num << ",alignAddress:"
+                               << alignAddress << ",recoverMode:" << recoverMode << ",allocMode:" << allocateMode);
     return poolManager;
 }
 
@@ -449,7 +450,7 @@ ShmReader* ShmCreator::CreateSharedQueueShmReader(GUID_s guid, int16_t entity_id
                                     reader_qos.reliability().kind);
     return shm_reader;
 }
-
+#if 0
 ShmReader* ShmCreator::CreateSharedQueueShmReader(uint32_t domainID, vbsutil::xmlparser::GUID_t guid, int16_t entity_id,
                                                   ReaderListener* const readerListener, const std::string& topic_name,
                                                   std::string& topic_type, const DataReaderQos& reader_qos,
@@ -465,7 +466,7 @@ ShmReader* ShmCreator::CreateSharedQueueShmReader(uint32_t domainID, vbsutil::xm
                                     is_static_discovery, true, reader_qos.reliability().kind);
     return shm_reader;
 }
-
+#endif
 bool ShmCreator::RemoveShmReader(std::shared_ptr<DiscoveryEndpoint> discovery_endpoint, ShmReader* reader,
                                  const DataReaderQos& qos) {
     bool ret = false;

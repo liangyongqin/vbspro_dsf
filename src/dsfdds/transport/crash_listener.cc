@@ -45,8 +45,8 @@ void CrashListener::WaitSignalFunc() {
         std::vector<shmmq::signal_info> signals = shmmq::ShmmqManager::WaitSignal(1000U);
         if (!signals.empty()) {
             for (auto& it : signals) {
-                DSF_LOG_DEBUG(CrashListener, "signal_info: name:" << it.name << ",pid:" << it.pid << ",is_mbuf_flag:"
-                                                                  << std::boolalpha << it.is_mbuf_flag);
+                DSF_LOG_INFO(CrashListener, "signal_info name:" << it.name << ",uuid:" << it.uuid << ",pid:" << it.pid
+                    << ",is_mbuf_flag:" << std::boolalpha << it.is_mbuf_flag);
                 DiscoveryServiceCrashedHandle(it);
                 if (it.is_mbuf_flag) {
                     DSF_LOG_DEBUG(CrashListener,

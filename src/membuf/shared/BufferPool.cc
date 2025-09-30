@@ -15,6 +15,7 @@
 */
 
 #include <cstring>
+#include <utility>
 #include "membuf/BufferPool.h"
 #include "BufRefRecord.h"
 #include "multi_reader/BufRefRecord.h"
@@ -25,8 +26,8 @@
 
 namespace mbuf {
 
-BufferPool::BufferPool(const BufPoolCfg& config, int fd, bool isCreated)
-    : config(config), fd(fd), monitor(config.allocateMode) {
+BufferPool::BufferPool(const BufPoolCfg& config, int fd, bool isCreated, std::string poolName)
+    : config(config), fd(fd), monitor(config.allocateMode), name(std::move(poolName)) {
     if (isCreated) {
         Reset();
     }
@@ -192,6 +193,10 @@ bool BufferPool::IsAllOwnerFree() const {
     } else {
         return IsPoolAllOwnerFreeImpl<BufferNode>(*this);
     }
+}
+
+std::string BufferPool::GetName() const {
+    return name;
 }
 
 }  // namespace mbuf

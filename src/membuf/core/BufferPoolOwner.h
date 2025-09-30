@@ -24,6 +24,7 @@
 #include "multi_reader/BufferNode.h"
 #include "BufferAllocatorBase.h"
 #include "common/types/TypesBase.h"
+#include <deque>
 
 namespace mbuf {
 enum StateOperator : int8_t {
@@ -52,9 +53,9 @@ struct BufferPoolOwner : BufferPool {
     bool UnRegisterUser(UserID) const;
     bool OnPeerCrash(PID);
     BufferPtr AllocBuffer(std::size_t size);
-    ReturnCode_t ProcessStateInMeta(
-        const BufferPtr& buffer, UserID userId, StateOperator stateOperator,
-        li::dsfdds::MultiModeChannel auto_shm_bigbuffer = li::dsfdds::MultiModeChannel::NONE);
+    ReturnCode_t ProcessStateInMeta(const BufferPtr& buffer, UserID userId, StateOperator stateOperator);
+    ReturnCode_t ProcessStateInMetaTwo(const BufferPtr& mbuf, UserID userId, StateOperator stateOperator,
+                                       const std::deque<std::unique_ptr<BufferPoolOwner>>& poolOwners);
     bool IsMultiReader() const;
     PoolAllocStatus QueryAllocStatus();
 
@@ -73,12 +74,19 @@ struct BufferPoolOwner : BufferPool {
     template <typename BufRefRecordType>
     void ConstructInternal(const BufPoolCfg& cfg, const PID pid, bool isCreated);
     template <typename BufferNodeType>
-    ReturnCode_t ProcessStateInMetaInternal(const BufferPtr& buffer, UserID userId, StateOperator stateOperator,
-                                            li::dsfdds::MultiModeChannel auto_shm_bigbuffer);
+    ReturnCode_t ProcessStateInMetaInternal(const BufferPtr& buffer, UserID userId, StateOperator stateOperator);
+    template <typename BufferNodeType>
+    ReturnCode_t ProcessStateInMetaInternalTwo(const BufferPtr& mbuf, UserID userId, StateOperator stateOperator,
+                                               const std::deque<std::unique_ptr<BufferPoolOwner>>& poolOwners);
+    template <typename BufferNodeType>
+    ReturnCode_t HandleBufferNodeStateOperation(BufferNodeType* bufferNode, const mbuf::BufferDesc* p_buffer_info,
+                                                UserID userId, StateOperator stateOperator);
     template <typename BufRefRecordType>
     void InitRefRecordFromOldInternal(BufferPoolOwner& oldPool, size_t newPoolSize, size_t newBufCount);
     template <typename BufRefRecordType>
     void UpdateAllocStatusInternal(size_t usedPoolSize, size_t usedBufCount);
+    BufferPoolOwner* GetSubBufferPool(const std::deque<std::unique_ptr<BufferPoolOwner>>& poolOwners,
+                                      const mbuf::BufferDesc* p_buffer_info);
 
  private:
     // 可以配置FixSizeBufferAllocator和DynamicSizeBufferAllocator，支持2种算法

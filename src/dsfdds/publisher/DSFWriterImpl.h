@@ -95,19 +95,15 @@ class DSFWriterImpl {
    * @param mbuf Pointer to the data.
    * @param length actual length of data, reader need to knonw the real length of data
    * before mem align. Passed by BufferDescriptor
-   * @param timestamp timestamp of change added to history, reader need to know.
-   * Passed by BufferDescriptor
-   * @param guids guids of content filter out of reader
+   * @param change cache change to be sent
    *
    * @return true if mbuf is correctly delivered to the lower layers, false otherwise.
    */
     bool write(const std::shared_ptr<mbuf::Buffer>& mbuf, uint32_t length, MultiModeChannel auto_shm_bigbuffer,
-               uint64_t timestamp, const std::vector<vbsutil::xmlparser::GUID_t>& guids,
-               vbs::common::SequenceNumber_t seqNum);
+               uint64_t timestamp, vbs::common::CacheChange_t* change);
 
     bool write_meta(const std::shared_ptr<mbuf::Buffer>& mbuf, uint32_t serLength, MultiModeChannel auto_shm_bigbuffer,
-                    uint64_t timestamp, const std::vector<vbsutil::xmlparser::GUID_t>& guids,
-                    vbs::common::SequenceNumber_t seqNum);
+                    uint64_t timestamp, vbs::common::CacheChange_t* change);
 
     //! Remove all listeners in the hierarchy to allow a quiet destruction (TODO do nothing for now)
     void disable();

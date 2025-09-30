@@ -29,21 +29,7 @@
 namespace li {
 namespace dsfdds {
 
-DiscoveryEndpoint::DiscoveryEndpoint() : alive_(true), discovery_send_period_ms_(10U) {
-    const char* env = std::getenv("DSF_DISCOVERY_SEND_PERIOD");
-    if (env == nullptr) {
-        DSF_LOG_DEBUG(DiscoveryEndpoint, "Environment variable DSF_DISCOVERY_SEND_PERIOD not set,use default 10ms");
-    } else {
-        int env_period = std::stoi(env);
-        if ((env_period < 0) || (env_period > 10000)) {
-            throw std::out_of_range("DSF_DISCOVERY_SEND_PERIOD :" + std::to_string(env_period) +
-                                    ",out of range[0,10000]");
-        } else {
-            discovery_send_period_ms_ = static_cast<uint32_t>(env_period);
-        }
-    }
-    DSF_LOG_DEBUG(DiscoveryEndpoint, "discovery_send_period_ms_:" << discovery_send_period_ms_);
-}
+DiscoveryEndpoint::DiscoveryEndpoint() : alive_(true), discovery_send_period_ms_(10U) {}
 
 DiscoveryEndpoint::~DiscoveryEndpoint() {}
 

@@ -114,12 +114,22 @@ bool VbsDiscoveryEndpoint::ProcessWriterReaderMatch(const uint32_t domain_id,
                               << "_" << rdata.guid().entityId.to_uint32());
             return false;
         }
-        bool ret = reader_proxy.set_msg_queue(queue_id, (rdata.reliabilityKind() == ReliabilityKind_t::RELIABLE)
-                                                            ? RELIABLE_RELIABILITY_QOS
-                                                            : BEST_EFFORT_RELIABILITY_QOS);
+        bool ret = reader_proxy.query_msg_queue(queue_id);
         if (!ret) {
-            DSF_LOG_ERROR(DSF_PUBSUB_DISCOVERY, ReturnCode_t::RETCODE_DISCOVERY_WRITER_OPEN_QUEUE_ERR,
-                          "writer:" << ep << " open queue failed. queue_id=" << queue_id);
+            DSF_LOG_WARNING(DSF_PUBSUB_DISCOVERY,
+                            "query queue id:" << queue_id << " does not exist. writer ids:" << writer->get_domain_id()
+                                              << "_" << writer->get_participant_id() << "_" << writer->get_entity_id()
+                                              << ",wpid:" << writer->w_pid_ << ",topic:" << writer->getTopicName()
+                                              << ". reader ids:" << reader_proxy.get_domain_id() << "_"
+                                              << reader_proxy.get_participant_id() << "_"
+                                              << reader_proxy.get_entity_id() << ",rpid:" << reader_proxy.get_pid());
+            return false;
+        }
+        bool ret_ = reader_proxy.set_msg_queue(queue_id, (rdata.reliabilityKind() == ReliabilityKind_t::RELIABLE)
+                                                             ? RELIABLE_RELIABILITY_QOS
+                                                             : BEST_EFFORT_RELIABILITY_QOS);
+        if (!ret_) {
+            DSF_LOG_WARNING(DSF_PUBSUB_DISCOVERY, "writer:" << ep << " open queue failed. queue_id=" << queue_id);
             return false;
         }
         auto user_id = writer->pool_owner_manager_->RegisterUser(static_cast<uint64_t>(rdata.guid().get_process_id()));
@@ -178,15 +188,6 @@ bool VbsDiscoveryEndpoint::ProcessWriterReaderMatch(const uint32_t domain_id,
     }
 }
 
-// 本端reader，授权对端writer访问队列权限
-void VbsDiscoveryEndpoint::ReaderAddPeerId(const uint32_t domain_id, const vbsutil::xmlparser::GUID_t& reader_guid,
-                                           const vbsutil::xmlparser::GUID_t& writer_guid) {
-    auto peer_id = static_cast<uint32_t>(writer_guid.get_process_id());
-    ShmReader* reader = FindLocalReader(domain_id, reader_guid);
-    if (reader != nullptr) {
-        reader->get_msg_queue()->AddPeerId(peer_id);
-    }
-}
 
 // 本端reader，对端writer匹配
 bool VbsDiscoveryEndpoint::ProcessReaderWriterMatch(const uint32_t domain_id,
